@@ -12,13 +12,11 @@ async function findAll({ id_combo, active = true, limit = 200, offset = 0 } = {}
     SELECT p.*,
            e.nombre_etapa    AS nombre_etapa,
            i.nombre          AS nombre_instancia,
-           tn.nombre         AS nombre_tipo_notificacion,
-           ant.orden         AS orden_etapa_anterior
+           ca.calidad        AS calidad_actor
     FROM iter_procesal_plantilla p
     LEFT JOIN etapas_procesales e        ON e.id  = p.id_etapa
     LEFT JOIN instancias i               ON i.id  = p.id_instancia
-    LEFT JOIN tipo_notificacion tn       ON tn.id = p.id_tipo_notificacion_esperada
-    LEFT JOIN iter_procesal_plantilla ant ON ant.id = p.etapa_anterior_id
+    LEFT JOIN calidad_usuario ca         ON ca.id = p.id_calidad_actor
     WHERE ${where}
     ORDER BY p.id_tipo_proc_subtipo_proc_tipo_pre, p.orden
     LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}
@@ -31,10 +29,12 @@ async function findById(id) {
   const { rows } = await db.query(`
     SELECT p.*,
            e.nombre_etapa AS nombre_etapa,
-           i.nombre       AS nombre_instancia
+           i.nombre       AS nombre_instancia,
+           ca.calidad     AS calidad_actor
     FROM iter_procesal_plantilla p
     LEFT JOIN etapas_procesales e ON e.id = p.id_etapa
     LEFT JOIN instancias i        ON i.id = p.id_instancia
+    LEFT JOIN calidad_usuario ca  ON ca.id = p.id_calidad_actor
     WHERE p.id = $1
   `, [id]);
   return rows[0] ?? null;
@@ -46,7 +46,7 @@ async function create(data, userId) {
       INSERT INTO iter_procesal_plantilla
         (id_tipo_proc_subtipo_proc_tipo_pre, id_etapa, orden, id_instancia,
          plazo_dias, dias_habiles, dispara_notificacion,
-         id_tipo_notificacion_esperada, etapa_anterior_id, es_obligatoria, observaciones)
+         id_tipo_notificacion_esperada, id_calidad_actor, es_obligatoria, observaciones)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       RETURNING *
     `, [
@@ -55,10 +55,15 @@ async function create(data, userId) {
       data.orden,
       data.id_instancia ?? null,
       data.plazo_dias ?? null,
-      data.dias_habiles ?? true,
+      // char(1) con CHECK ('H'|'C'|'M'), nullable — 'true' (booleano) nunca
+      // fue un valor valido aqui; sin especificar queda sin definir.
+      data.dias_habiles ?? null,
       data.dispara_notificacion ?? false,
-      data.id_tipo_notificacion_esperada ?? null,
-      data.etapa_anterior_id ?? null,
+      // Es un booleano heredado del Excel (no una FK) — columna NOT NULL,
+      // asi que un null explicito violaria la restriccion en vez de aplicar
+      // el DEFAULT false.
+      data.id_tipo_notificacion_esperada ?? false,
+      data.id_calidad_actor ?? null,
       data.es_obligatoria ?? true,
       data.observaciones ?? null,
     ]);
@@ -70,7 +75,7 @@ async function update(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
       'orden','id_instancia','plazo_dias','dias_habiles','dispara_notificacion',
-      'id_tipo_notificacion_esperada','etapa_anterior_id','es_obligatoria','observaciones','active',
+      'id_tipo_notificacion_esperada','id_calidad_actor','es_obligatoria','observaciones','active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);

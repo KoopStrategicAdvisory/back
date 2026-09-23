@@ -69,7 +69,8 @@ flowchart TD
     Start([Nuevo Expediente]) --> S1[Paso 1: Datos básicos]
     S1 --> S1a["N° expediente = KOOP-AÑO-SECUENCIA<br/>(prefijo fijo, guiones automáticos;<br/>secuencia se sugiere sola contando<br/>expedientes activos + inactivos del año)"]
     S1a --> S1b[Cliente]
-    S1b --> S2[Paso 2: Materia del caso]
+    S1b --> S1c["Calidad en el proceso — opcional<br/>(Demandante/Demandado/...)<br/>filtra las tareas automáticas,<br/>ver Flujo 3.1"]
+    S1c --> S2[Paso 2: Materia del caso]
     S2 --> S2a[Tipo de proceso] --> S2b[Subtipo] --> S2c[Tipo de pretensión<br/>— el dato específico del caso]
     S2c --> S3[Paso 3: Contraparte y juzgado]
     S3 --> S3a["Contraparte *<br/>(texto libre, NO catálogo —<br/>varía en cada caso)"]
@@ -107,6 +108,32 @@ flowchart LR
 ```
 
 Todas estas sub-entidades cuelgan de `id_expediente`. Eliminar el expediente (borrado lógico) **no** las elimina automáticamente en la base de datos — solo los documentos en S3 se limpian de verdad (ver Flujo 5); el resto queda huérfano pero invisible porque el expediente padre ya no aparece en los listados.
+
+---
+
+### Flujo 3.1 — Etapas por calidad (de quién es cada paso del trámite)
+
+Un mismo trámite tiene pasos que le tocan al demandante, otros al demandado y otros al juzgado (o a ambas partes). Antes la plantilla (`iter_procesal_plantilla`) era una sola lista sin distinguir eso, así que "Generar desde plantilla" creaba tareas para pasos que no eran responsabilidad del cliente de la firma.
+
+```mermaid
+flowchart TD
+    Plantilla["iter_procesal_plantilla<br/>(pasos de una materia)"] --> Tag{"¿id_calidad_actor?"}
+    Tag -->|NULL| Ambos["Aplica a ambas partes / juzgado<br/>(comportamiento de siempre)"]
+    Tag -->|Demandante / Demandado / ...| Propio["Le corresponde a esa calidad"]
+    Exp["Expediente<br/>id_calidad_usuario (opcional)"] --> Gen["Generar desde plantilla"]
+    Plantilla --> Gen
+    Gen --> Full["Se generan TODAS las etapas<br/>(línea de tiempo completa, siempre)"]
+    Gen --> Filter{"¿el paso es NULL o coincide<br/>con la calidad del expediente?"}
+    Filter -->|sí| TareaSi["Se crea también su tarea automática"]
+    Filter -->|no, es de la contraparte| TareaNo["No se crea tarea —<br/>la etapa igual queda visible como contexto"]
+```
+
+Puntos clave:
+
+- **La línea de tiempo siempre es completa.** Lo que se filtra son las *tareas automáticas*, nunca las etapas: el equipo sigue viendo el trámite entero, solo que las tareas que le tocan a la otra parte no le llegan como pendiente.
+- **Es opcional y no rompe nada existente.** Un expediente sin `id_calidad_usuario`, o una plantilla sin ningún paso etiquetado, se comporta exactamente igual que antes de esta función (se generan todas las tareas).
+- **Etiquetar los pasos es trabajo jurídico**, no algo que el sistema adivine. Se hace materia por materia desde `/admin/plantillas-tramite` (roles admin y lawyer), a medida que el equipo va revisando y robusteciendo cada plantilla. `tipo_proc_subtipo_proc_tipo_pre.plantilla_revisada` es solo una marca informativa de seguimiento — no condiciona la generación.
+- La pestaña **Etapas** del expediente muestra una insignia por paso: **"✓ Te corresponde a ti"** (propia), **"De la contraparte (…)"**, o ninguna (aplica a ambos / sin etiquetar).
 
 ---
 

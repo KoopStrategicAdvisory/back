@@ -67,6 +67,8 @@ describe('GET /iter-procesal/:id', () => {
   });
 });
 
+const PASO_VALIDO = { id_tipo_proc_subtipo_proc_tipo_pre: 2, id_etapa: 5, orden: 1 };
+
 describe('POST /iter-procesal', () => {
   it('returns 201 when admin creates iter', async () => {
     repos.iterProcesal.create.mockResolvedValue(ITER);
@@ -74,16 +76,29 @@ describe('POST /iter-procesal', () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', adminToken())
-      .send({ nombre: 'Proceso civil ordinario', id_combo: 2 });
+      .send(PASO_VALIDO);
 
     expect(res.status).toBe(201);
   });
 
-  it('returns 400 when nombre missing', async () => {
+  // Antes 'nombre' era el único campo requerido pero el repositorio nunca lo
+  // lee — el 400 real ocurría por falta de id_etapa (NOT NULL en el esquema),
+  // que antes ni siquiera se validaba (terminaba en 500, no en 400).
+  it('returns 400 when id_etapa missing', async () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', adminToken())
-      .send({ id_combo: 2 });
+      .send({ id_tipo_proc_subtipo_proc_tipo_pre: 2, orden: 1 });
+
+    expect(res.status).toBe(400);
+    expect(repos.iterProcesal.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when id_tipo_proc_subtipo_proc_tipo_pre missing', async () => {
+    const res = await request(app)
+      .post('/')
+      .set('Authorization', adminToken())
+      .send({ id_etapa: 5, orden: 1 });
 
     expect(res.status).toBe(400);
   });
@@ -92,9 +107,33 @@ describe('POST /iter-procesal', () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', lawyerToken())
-      .send({ nombre: 'Test' });
+      .send(PASO_VALIDO);
 
     expect(res.status).toBe(403);
+  });
+
+  it('accepts id_calidad_actor (a quién le corresponde el paso)', async () => {
+    repos.iterProcesal.create.mockResolvedValue({ ...ITER, id_calidad_actor: 2 });
+
+    const res = await request(app)
+      .post('/')
+      .set('Authorization', adminToken())
+      .send({ ...PASO_VALIDO, id_calidad_actor: 2 });
+
+    expect(res.status).toBe(201);
+    expect(repos.iterProcesal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id_calidad_actor: 2 }), '1'
+    );
+  });
+
+  it('returns 400 when id_calidad_actor is not a valid id', async () => {
+    const res = await request(app)
+      .post('/')
+      .set('Authorization', adminToken())
+      .send({ ...PASO_VALIDO, id_calidad_actor: 'demandado' });
+
+    expect(res.status).toBe(400);
+    expect(repos.iterProcesal.create).not.toHaveBeenCalled();
   });
 });
 
@@ -115,6 +154,32 @@ describe('PUT /iter-procesal/:id', () => {
 
     const res = await request(app).put('/99').set('Authorization', adminToken()).send({});
     expect(res.status).toBe(404);
+  });
+
+  it('permite volver a "ambas partes / juzgado" mandando id_calidad_actor null', async () => {
+    repos.iterProcesal.update.mockResolvedValue({ ...ITER, id_calidad_actor: null });
+
+    const res = await request(app)
+      .put('/1')
+      .set('Authorization', adminToken())
+      .send({ id_calidad_actor: null });
+
+    expect(res.status).toBe(200);
+    expect(repos.iterProcesal.update).toHaveBeenCalledWith(1, { id_calidad_actor: null }, '1');
+  });
+
+  // Regresión: la ruta solo aceptaba 'admin', dejando a todo el equipo
+  // jurídico (abogado, socio, asociado, junior, paralegal) sin poder usar la
+  // pantalla "Plantillas de trámite" que el menú SÍ les muestra.
+  it('un abogado también puede etiquetar un paso (antes: 403)', async () => {
+    repos.iterProcesal.update.mockResolvedValue({ ...ITER, id_calidad_actor: 2 });
+
+    const res = await request(app)
+      .put('/1')
+      .set('Authorization', lawyerToken())
+      .send({ id_calidad_actor: 2 });
+
+    expect(res.status).toBe(200);
   });
 });
 

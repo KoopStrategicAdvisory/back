@@ -126,6 +126,18 @@ const tipoProcSubtipo = {
     });
   },
 
+  // Solo permite marcar/desmarcar si la plantilla ya fue revisada por un
+  // abogado (ver src/db/etapas-calidad.sql) — nada mas se toca desde aqui.
+  async setRevisada(id, revisada, userId) {
+    return withUser(userId, async (tx) => {
+      const { rows } = await tx.query(
+        `UPDATE tipo_proc_subtipo_proc_tipo_pre SET plantilla_revisada = $2 WHERE id = $1 RETURNING *`,
+        [id, revisada]
+      );
+      return rows[0] ?? null;
+    });
+  },
+
   async softDelete(id, userId) {
     return withUser(userId, async (tx) => {
       const { rows } = await tx.query(

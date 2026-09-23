@@ -149,12 +149,24 @@ async function findEtapas(id_expediente, { active = true } = {}) {
            ep.nombre_etapa        AS nombre_etapa,
            ie.nombre              AS nombre_instancia,
            est.nombre             AS nombre_estado_etapa,
-           u.nombre               AS nombre_responsable
+           u.nombre               AS nombre_responsable,
+           ca.calidad             AS calidad_actor,
+           -- 'propia' = nos toca actuar; 'contraparte' = actua el otro lado;
+           -- 'ambos' = es del juzgado, no se etiquetó, o el expediente
+           -- todavia no tiene calidad asignada (ver etapas-calidad.sql).
+           CASE
+             WHEN ipp.id_calidad_actor IS NULL OR e.id_calidad_usuario IS NULL THEN 'ambos'
+             WHEN ipp.id_calidad_actor = e.id_calidad_usuario THEN 'propia'
+             ELSE 'contraparte'
+           END AS alcance_calidad
     FROM expediente_etapas ee
+    JOIN expediente e ON e.id = ee.id_expediente
     LEFT JOIN etapas_procesales ep ON ep.id = ee.id_etapa
     LEFT JOIN instancias ie        ON ie.id = ee.id_instancia
     LEFT JOIN estado_etapa est     ON est.id = ee.id_estado_etapa
     LEFT JOIN users u              ON u.id  = ee.id_usuario_responsable
+    LEFT JOIN iter_procesal_plantilla ipp ON ipp.id = ee.id_iter_plantilla
+    LEFT JOIN calidad_usuario ca   ON ca.id = ipp.id_calidad_actor
     WHERE ee.id_expediente = $1 AND ee.active = $2
     ORDER BY ee.orden NULLS LAST, ee.created_at
   `, [id_expediente, active]);
@@ -242,10 +254,16 @@ async function softDeleteEtapa(id, userId) {
 // ellas, via tareas_plantilla) se crearon.
 async function generateEtapasFromPlantilla(id_expediente, userId) {
   return withUser(userId, async (tx) => {
-    const exp = await tx.query(`SELECT id_tipo_proc_subtipo_proc_tipo_pre FROM expediente WHERE id = $1`, [id_expediente]);
+    const exp = await tx.query(
+      `SELECT id_tipo_proc_subtipo_proc_tipo_pre, id_calidad_usuario FROM expediente WHERE id = $1`, [id_expediente]
+    );
     const combo = exp.rows[0]?.id_tipo_proc_subtipo_proc_tipo_pre;
+    const calidadExpediente = exp.rows[0]?.id_calidad_usuario ?? null;
     if (!combo) return { etapas: 0, tareas: 0 };
 
+    // Se generan TODAS las etapas de la plantilla, sin filtrar — la linea de
+    // tiempo completa del tramite es util como contexto aunque varios pasos
+    // sean actos de la contraparte o del juzgado, no nuestros.
     const { rows: etapasCreadas } = await tx.query(`
       INSERT INTO expediente_etapas
         (id_expediente, id_iter_plantilla, id_etapa, orden, id_instancia, id_estado_etapa, observaciones, origen)
@@ -264,6 +282,12 @@ async function generateEtapasFromPlantilla(id_expediente, userId) {
     // procesal trae tareas predefinidas para ese paso — ej. "vence termino
     // para excepciones"). No se duplican en reintentos: solo se generan
     // para etapas que se acaban de insertar en esta misma llamada.
+    //
+    // Solo se auto-genera la tarea si el paso es de ambas partes/juzgado
+    // (iter.id_calidad_actor NULL) o coincide con la calidad real del
+    // expediente — si el expediente todavia no tiene calidad asignada
+    // (calidadExpediente NULL), el filtro no descarta nada: se comporta
+    // igual que antes de esta funcionalidad.
     let tareasCreadas = 0;
     if (etapasCreadas.length > 0) {
       const { rows } = await tx.query(`
@@ -274,12 +298,17 @@ async function generateEtapasFromPlantilla(id_expediente, userId) {
           (SELECT id FROM estado_tarea WHERE nombre = 'Pendiente' LIMIT 1),
           tp.id_prioridad, tp.es_hito_critico, 'auto'
         FROM (SELECT unnest($2::bigint[]) AS id_iter_plantilla, unnest($3::bigint[]) AS id_expediente_etapa) ec
+        JOIN iter_procesal_plantilla ipp ON ipp.id = ec.id_iter_plantilla
         JOIN tareas_plantilla tp ON tp.id_iter_plantilla = ec.id_iter_plantilla AND tp.active = true
+        WHERE ipp.id_calidad_actor IS NULL
+           OR $4::bigint IS NULL
+           OR ipp.id_calidad_actor = $4::bigint
         RETURNING id
       `, [
         id_expediente,
         etapasCreadas.map((e) => e.id_iter_plantilla),
         etapasCreadas.map((e) => e.id),
+        calidadExpediente,
       ]);
       tareasCreadas = rows.length;
     }

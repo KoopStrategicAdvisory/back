@@ -24,7 +24,7 @@ jest.mock('../../src/repositories', () => {
       prioridad:       mockCat(),
       calidadUsuario:  mockCat(),
       contraparte:     mockCat(),
-      tipoProcSubtipo: { findAll: jest.fn(), create: jest.fn(), softDelete: jest.fn() },
+      tipoProcSubtipo: { findAll: jest.fn(), create: jest.fn(), softDelete: jest.fn(), setRevisada: jest.fn() },
       etapasProcesales: { ...mockCat() },
     },
   };
@@ -175,6 +175,50 @@ describe('POST /catalogos/tipo-proc-combo', () => {
       .send({});
 
     expect(res.status).toBe(400);
+  });
+});
+
+describe('PUT /catalogos/tipo-proc-combo/:id (marcar plantilla revisada)', () => {
+  it('un abogado puede marcar la plantilla de una materia como revisada', async () => {
+    repos.catalogos.tipoProcSubtipo.setRevisada.mockResolvedValue({ id: 1, plantilla_revisada: true });
+
+    const res = await request(app)
+      .put('/tipo-proc-combo/1')
+      .set('Authorization', lawyerToken())
+      .send({ plantilla_revisada: true });
+
+    expect(res.status).toBe(200);
+    expect(repos.catalogos.tipoProcSubtipo.setRevisada).toHaveBeenCalledWith(1, true, '2');
+  });
+
+  it('returns 400 when plantilla_revisada is not boolean', async () => {
+    const res = await request(app)
+      .put('/tipo-proc-combo/1')
+      .set('Authorization', adminToken())
+      .send({ plantilla_revisada: 'si' });
+
+    expect(res.status).toBe(400);
+    expect(repos.catalogos.tipoProcSubtipo.setRevisada).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when the combo does not exist', async () => {
+    repos.catalogos.tipoProcSubtipo.setRevisada.mockResolvedValue(null);
+
+    const res = await request(app)
+      .put('/tipo-proc-combo/99')
+      .set('Authorization', adminToken())
+      .send({ plantilla_revisada: false });
+
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 403 when a client tries to mark it', async () => {
+    const res = await request(app)
+      .put('/tipo-proc-combo/1')
+      .set('Authorization', clientToken())
+      .send({ plantilla_revisada: true });
+
+    expect(res.status).toBe(403);
   });
 });
 

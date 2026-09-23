@@ -5,6 +5,7 @@ const router  = express.Router();
 const slices = [
   require('./list'),
   require('./create'),
+  require('./update'),
   require('./delete'),
 ];
 

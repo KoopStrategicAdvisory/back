@@ -13,6 +13,10 @@ async function handler(req, res, next) {
 
 module.exports = {
   method: 'PUT', path: '/:id',
-  middleware: [authenticate, requireRoles('admin')],
+  // 'lawyer' tambien: es quien etiqueta de-quien-es-cada-paso en la pantalla
+  // "Plantillas de tramite" (ver PlantillasTramite.jsx) — restringirlo a admin
+  // dejaba a todo el equipo juridico sin poder usar la pantalla que se les
+  // muestra en el menu.
+  middleware: [authenticate, requireRoles('admin', 'lawyer')],
   handler,
 };

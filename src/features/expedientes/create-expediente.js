@@ -12,6 +12,9 @@ const rules = [
   body('numero_radicado_despacho').optional({ checkFalsy: true }).trim().isLength({ max: 60 })
     .withMessage('El radicado del despacho no puede superar los 60 caracteres.'),
   body('id_cliente').optional().isInt({ min: 1 }),
+  // Opcional por ahora (ver src/db/etapas-calidad.sql): mientras las plantillas
+  // de tramite no esten robustecidas por materia, no tiene sentido exigirlo.
+  body('id_calidad_usuario').optional({ nullable: true }).isInt({ min: 1 }),
   // La columna es NOT NULL en el esquema (expediente.id_tipo_proc_subtipo_proc_tipo_pre);
   // antes se validaba un campo 'id_combo' que el repositorio nunca lee.
   body('id_tipo_proc_subtipo_proc_tipo_pre').isInt({ min: 1 })

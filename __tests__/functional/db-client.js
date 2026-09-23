@@ -22,10 +22,19 @@ async function _bootstrap(db) {
       WHERE table_schema = 'public' AND table_name = 'users'
     ) AS ready
   `);
-  if (rows[0].ready) return;
+  // Espeja exactamente el bootstrap real (src/db/client.js): schema.sql y
+  // luego cada migración idempotente. Sin esto, las pruebas funcionales
+  // corren contra un esquema más viejo que el real y no detectan columnas
+  // que solo viven en las migraciones (como iter_procesal_plantilla.id_calidad_actor).
+  const migraciones = ['seguimiento-diario.sql', 'sistema-usuario.sql', 'etapas-calidad.sql'];
+  if (rows[0].ready) {
+    for (const m of migraciones) await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db', m), 'utf8'));
+    return;
+  }
 
   const sql = fs.readFileSync(path.join(__dirname, '../../src/db/schema.sql'), 'utf8');
   await db.exec(sql);
+  for (const m of migraciones) await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db', m), 'utf8'));
 }
 
 async function withUser(userId, fn) {
