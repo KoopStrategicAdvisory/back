@@ -283,9 +283,25 @@ describe('Repositorio tareas', () => {
     expect(rows.some((t) => Number(t.id) === tareaId)).toBe(true);
   });
 
-  test('update cambia estado a Completada', async () => {
+  test('update cambia estado a Completada y deriva fecha_completado', async () => {
     const updated = await tareas.update(tareaId, { id_estado_tarea: estadoCompletadaId }, lawyerId);
     expect(Number(updated.id_estado_tarea)).toBe(estadoCompletadaId);
+    expect(updated.fecha_completado).not.toBeNull();
+  });
+
+  test('update revierte a Pendiente y limpia fecha_completado', async () => {
+    const updated = await tareas.update(tareaId, { id_estado_tarea: estadoPendienteId }, lawyerId);
+    expect(Number(updated.id_estado_tarea)).toBe(estadoPendienteId);
+    expect(updated.fecha_completado).toBeNull();
+  });
+
+  test('create con id_estado_tarea Completada ya trae fecha_completado', async () => {
+    const row = await tareas.create({
+      titulo: 'Tarea creada ya completada',
+      id_expediente: expedienteId,
+      id_estado_tarea: estadoCompletadaId,
+    }, lawyerId);
+    expect(row.fecha_completado).not.toBeNull();
   });
 
   test('createChecklistItem inserta item en tarea', async () => {

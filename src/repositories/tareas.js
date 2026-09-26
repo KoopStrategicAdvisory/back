@@ -30,7 +30,9 @@ async function findAll({
   if (id_expediente_etapa) { vals.push(id_expediente_etapa); conds.push(`t.id_expediente_etapa = $${vals.length}`); }
   if (id_usuario_asignado) { vals.push(id_usuario_asignado); conds.push(`t.id_usuario_asignado = $${vals.length}`); }
   if (id_estado_tarea)     { vals.push(id_estado_tarea);     conds.push(`t.id_estado_tarea = $${vals.length}`); }
-  if (vencidas)            { conds.push(`t.fecha_limite < now()`); }
+  // "Vencida" solo tiene sentido para una tarea que sigue abierta: una tarea Completada o
+  // Cancelada con fecha_limite pasada no es una tarea vencida pendiente de atender.
+  if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }
 
   const { rows } = await db.query(
     `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY t.fecha_limite ASC NULLS LAST LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
@@ -46,7 +48,7 @@ async function count({ active = true, id_expediente, id_usuario_asignado, id_est
   if (id_expediente)       { vals.push(id_expediente);       conds.push(`t.id_expediente = $${vals.length}`); }
   if (id_usuario_asignado) { vals.push(id_usuario_asignado); conds.push(`t.id_usuario_asignado = $${vals.length}`); }
   if (id_estado_tarea)     { vals.push(id_estado_tarea);     conds.push(`t.id_estado_tarea = $${vals.length}`); }
-  if (vencidas)            { conds.push(`t.fecha_limite < now()`); }
+  if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS total FROM tareas t WHERE ${conds.join(' AND ')}`, vals
   );
@@ -69,26 +71,41 @@ async function findMisTareas(id_usuario_asignado) {
   return rows;
 }
 
-async function findProximasVencer(diasAntes = 3) {
+async function findProximasVencer(diasAntes = 3, idCliente) {
   const db = await getDb();
+  const vals = [diasAntes];
+  const conds = [
+    't.active = TRUE',
+    `t.fecha_limite BETWEEN now() AND now() + ($1 || ' days')::INTERVAL`,
+    `t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre ILIKE '%complet%')`,
+  ];
+  if (idCliente) { vals.push(idCliente); conds.push(`e.id_cliente = $${vals.length}`); }
   const { rows } = await db.query(`
     ${BASE_SELECT}
-    WHERE t.active = TRUE
-      AND t.fecha_limite BETWEEN now() AND now() + ($1 || ' days')::INTERVAL
-      AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre ILIKE '%complet%')
+    WHERE ${conds.join(' AND ')}
     ORDER BY t.fecha_limite ASC
-  `, [diasAntes]);
+  `, vals);
   return rows;
+}
+
+// La fecha de cierre nunca se acepta directo del cliente (ver `update`): se deriva aqui
+// mismo del nombre del estado, para que crear una tarea ya-completada quede consistente
+// desde el arranque sin depender de un UPDATE posterior.
+async function fechaCompletadoParaEstado(tx, idEstadoTarea) {
+  if (!idEstadoTarea) return null;
+  const { rows } = await tx.query('SELECT nombre FROM estado_tarea WHERE id = $1', [idEstadoTarea]);
+  return /^completada$/i.test(rows[0]?.nombre || '') ? new Date() : null;
 }
 
 async function create(data, userId) {
   return withUser(userId, async (tx) => {
+    const fechaCompletado = await fechaCompletadoParaEstado(tx, data.id_estado_tarea);
     const { rows } = await tx.query(`
       INSERT INTO tareas
         (id_expediente, id_expediente_etapa, id_tarea_plantilla, titulo, descripcion,
          id_usuario_asignado, id_usuario_creador, id_prioridad, id_estado_tarea,
-         origen, fecha_limite, es_hito_preclusivo, observaciones)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         origen, fecha_limite, es_hito_preclusivo, observaciones, fecha_completado)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
       RETURNING *
     `, [
       data.id_expediente ?? null,
@@ -106,6 +123,7 @@ async function create(data, userId) {
       data.fecha_limite ?? null,
       data.es_hito_preclusivo ?? false,
       data.observaciones ?? null,
+      fechaCompletado,
     ]);
     return rows[0];
   });
@@ -113,16 +131,25 @@ async function create(data, userId) {
 
 async function update(id, data, userId) {
   return withUser(userId, async (tx) => {
+    // fecha_completado NO esta en la whitelist: se deriva siempre de id_estado_tarea aqui
+    // mismo, nunca se acepta directo del cliente. Antes cada superficie de UI (toggle
+    // rapido, drag&drop del kanban, formulario) mandaba solo uno de los dos campos y
+    // podian quedar en desacuerdo entre si.
     const allowed = [
       'titulo','descripcion','id_usuario_asignado','id_prioridad','id_estado_tarea',
-      'fecha_limite','fecha_completado','es_hito_preclusivo','observaciones','active',
+      'fecha_limite','es_hito_preclusivo','observaciones','active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
-    const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
     const vals = entries.map(([, v]) => v);
+    let extra = '';
+    if (Object.prototype.hasOwnProperty.call(data, 'id_estado_tarea')) {
+      vals.push(await fechaCompletadoParaEstado(tx, data.id_estado_tarea));
+      extra = `, fecha_completado = $${vals.length}`;
+    }
+    const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
     const { rows } = await tx.query(
-      `UPDATE tareas SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
+      `UPDATE tareas SET ${sets}${extra}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]
     );
     return rows[0] ?? null;

@@ -1,10 +1,17 @@
 'use strict';
 const { authenticate } = require('../../middleware/auth');
-const { tareas } = require('../../repositories');
+const { isClientOnly, assertOwnCliente } = require('../../middleware/clientScope');
+const { tareas, expedientes } = require('../../repositories');
 
 async function handler(req, res, next) {
   try {
-    const rows = await tareas.findChecklist(Number(req.params.id), { active: req.query.active !== 'false' });
+    const idTarea = Number(req.params.id);
+    if (isClientOnly(req)) {
+      const tarea = await tareas.findById(idTarea);
+      const exp = tarea ? await expedientes.findById(tarea.id_expediente) : null;
+      if (!assertOwnCliente(req, res, exp?.id_cliente)) return;
+    }
+    const rows = await tareas.findChecklist(idTarea, { active: req.query.active !== 'false' });
     res.json(rows);
   } catch (err) { next(err); }
 }

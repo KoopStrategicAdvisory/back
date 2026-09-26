@@ -7,7 +7,11 @@ process.env.ACCESS_TOKEN_SECRET = 'test-access-secret';
 
 jest.mock('../../src/repositories', () => ({
   expedientes: { findAll: jest.fn(), count: jest.fn(), findById: jest.fn() },
-  tareas: { findAll: jest.fn(), count: jest.fn() },
+  tareas: {
+    findAll: jest.fn(), count: jest.fn(), findById: jest.fn(), findProximasVencer: jest.fn(),
+    findChecklist: jest.fn(), findChecklistById: jest.fn(),
+    createChecklistItem: jest.fn(), updateChecklistItem: jest.fn(), softDeleteChecklistItem: jest.fn(),
+  },
   documentos: { findAll: jest.fn(), findById: jest.fn() },
 }));
 jest.mock('../../src/services/s3', () => ({ getSignedDownloadUrl: jest.fn() }));
@@ -27,6 +31,10 @@ const OTRO_CLIENTE = 9;
 const miToken = () => clientToken({ id_cliente: MI_CLIENTE });
 const EXP_MIO = { id: 10, id_cliente: MI_CLIENTE, numero_de_expediente: 'KOOP-2026-10' };
 const EXP_AJENO = { id: 20, id_cliente: OTRO_CLIENTE, numero_de_expediente: 'KOOP-2026-20' };
+const TAREA_MIA = { id: 1, id_expediente: EXP_MIO.id };
+const TAREA_AJENA = { id: 2, id_expediente: EXP_AJENO.id };
+const CHECKLIST_MIO = { id: 100, id_tarea: TAREA_MIA.id };
+const CHECKLIST_AJENO = { id: 200, id_tarea: TAREA_AJENA.id };
 
 beforeEach(() => {
   // (resetMocks está activo: las implementaciones se fijan aquí, en cada prueba)
@@ -36,6 +44,13 @@ beforeEach(() => {
   repos.expedientes.count.mockResolvedValue(0);
   repos.tareas.findAll.mockResolvedValue([]);
   repos.tareas.count.mockResolvedValue(0);
+  repos.tareas.findById.mockImplementation(async (id) => ({ 1: TAREA_MIA, 2: TAREA_AJENA })[id] ?? null);
+  repos.tareas.findProximasVencer.mockResolvedValue([]);
+  repos.tareas.findChecklist.mockResolvedValue([]);
+  repos.tareas.findChecklistById.mockImplementation(async (id) => ({ 100: CHECKLIST_MIO, 200: CHECKLIST_AJENO })[id] ?? null);
+  repos.tareas.createChecklistItem.mockResolvedValue(CHECKLIST_MIO);
+  repos.tareas.updateChecklistItem.mockResolvedValue(CHECKLIST_MIO);
+  repos.tareas.softDeleteChecklistItem.mockResolvedValue({ id: 100 });
   repos.documentos.findAll.mockResolvedValue([]);
 });
 
@@ -98,6 +113,71 @@ describe('Tareas', () => {
 
   test('el personal puede listar sin indicar expediente', async () => {
     expect((await request(tareasApp).get('/').set('Authorization', adminToken())).status).toBe(200);
+  });
+
+  describe('proximas-vencer', () => {
+    test('un cliente sin ficha vinculada → 403 y no se consulta', async () => {
+      const res = await request(tareasApp).get('/proximas-vencer').set('Authorization', clientToken());
+      expect(res.status).toBe(403);
+      expect(repos.tareas.findProximasVencer).not.toHaveBeenCalled();
+    });
+
+    test('un cliente solo ve lo de su propio id_cliente', async () => {
+      const res = await request(tareasApp).get('/proximas-vencer?dias=5').set('Authorization', miToken());
+      expect(res.status).toBe(200);
+      expect(repos.tareas.findProximasVencer).toHaveBeenCalledWith(5, MI_CLIENTE);
+    });
+
+    test('el personal ve todas, sin scope de cliente', async () => {
+      const res = await request(tareasApp).get('/proximas-vencer?dias=5').set('Authorization', adminToken());
+      expect(res.status).toBe(200);
+      expect(repos.tareas.findProximasVencer).toHaveBeenCalledWith(5);
+    });
+  });
+
+  describe('checklist de una tarea', () => {
+    test('GET del checklist de la tarea de otro cliente → 404 y no se consulta', async () => {
+      const res = await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', miToken());
+      expect(res.status).toBe(404);
+      expect(repos.tareas.findChecklist).not.toHaveBeenCalled();
+    });
+
+    test('POST al checklist de la tarea de otro cliente → 404 y no se crea', async () => {
+      const res = await request(tareasApp)
+        .post(`/${TAREA_AJENA.id}/checklist`)
+        .set('Authorization', miToken())
+        .send({ titulo: 'Intento ajeno' });
+      expect(res.status).toBe(404);
+      expect(repos.tareas.createChecklistItem).not.toHaveBeenCalled();
+    });
+
+    test('PUT a un item de checklist de otro cliente → 404 y no se actualiza', async () => {
+      const res = await request(tareasApp)
+        .put(`/${TAREA_AJENA.id}/checklist/${CHECKLIST_AJENO.id}`)
+        .set('Authorization', miToken())
+        .send({ completado: true });
+      expect(res.status).toBe(404);
+      expect(repos.tareas.updateChecklistItem).not.toHaveBeenCalled();
+    });
+
+    test('DELETE de un item de checklist de otro cliente → 404 y no se borra', async () => {
+      const res = await request(tareasApp)
+        .delete(`/${TAREA_AJENA.id}/checklist/${CHECKLIST_AJENO.id}`)
+        .set('Authorization', miToken());
+      expect(res.status).toBe(404);
+      expect(repos.tareas.softDeleteChecklistItem).not.toHaveBeenCalled();
+    });
+
+    test('el checklist de su propia tarea sí es accesible', async () => {
+      expect((await request(tareasApp).get(`/${TAREA_MIA.id}/checklist`).set('Authorization', miToken())).status).toBe(200);
+      expect((await request(tareasApp).post(`/${TAREA_MIA.id}/checklist`).set('Authorization', miToken()).send({ titulo: 'ok' })).status).toBe(201);
+      expect((await request(tareasApp).put(`/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`).set('Authorization', miToken()).send({ completado: true })).status).toBe(200);
+      expect((await request(tareasApp).delete(`/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
+    });
+
+    test('el personal de la firma accede al checklist de cualquier tarea', async () => {
+      expect((await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', adminToken())).status).toBe(200);
+    });
   });
 });
 

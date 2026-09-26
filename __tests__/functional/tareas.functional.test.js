@@ -218,7 +218,7 @@ describe('Consultar tareas', () => {
 // ---------------------------------------------------------------------------
 
 describe('Actualizar tareas', () => {
-  test('PUT /api/tareas/:id — cambiar estado a completada → 200', async () => {
+  test('PUT /api/tareas/:id — cambiar estado a completada → 200 y deriva fecha_completado', async () => {
     const res = await request(app)
       .put(`/api/tareas/${tareaId}`)
       .set('Authorization', `Bearer ${lawyerToken}`)
@@ -226,6 +226,29 @@ describe('Actualizar tareas', () => {
 
     expect(res.status).toBe(200);
     expect(Number(res.body.id_estado_tarea)).toBe(estadoCompletadoId);
+    expect(res.body.fecha_completado).not.toBeNull();
+  });
+
+  test('PUT /api/tareas/:id — revertir a pendiente → limpia fecha_completado', async () => {
+    const res = await request(app)
+      .put(`/api/tareas/${tareaId}`)
+      .set('Authorization', `Bearer ${lawyerToken}`)
+      .send({ id_estado_tarea: estadoPendienteId });
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.id_estado_tarea)).toBe(estadoPendienteId);
+    expect(res.body.fecha_completado).toBeNull();
+  });
+
+  test('PUT /api/tareas/:id — no acepta fecha_completado directo del cliente', async () => {
+    const res = await request(app)
+      .put(`/api/tareas/${tareaId}`)
+      .set('Authorization', `Bearer ${lawyerToken}`)
+      .send({ id_estado_tarea: estadoPendienteId, fecha_completado: '2020-01-01T00:00:00.000Z' });
+
+    expect(res.status).toBe(200);
+    // Se ignora el valor mandado: se deriva del estado (Pendiente → null), no del payload.
+    expect(res.body.fecha_completado).toBeNull();
   });
 
   test('PUT /api/tareas/:id — actualizar descripción → 200', async () => {
