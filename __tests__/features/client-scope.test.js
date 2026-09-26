@@ -13,6 +13,11 @@ jest.mock('../../src/repositories', () => ({
     createChecklistItem: jest.fn(), updateChecklistItem: jest.fn(), softDeleteChecklistItem: jest.fn(),
   },
   documentos: { findAll: jest.fn(), findById: jest.fn() },
+  colaboracion: {
+    findComentarios: jest.fn(), findComentarioById: jest.fn(), createComentario: jest.fn(),
+    updateComentario: jest.fn(), softDeleteComentario: jest.fn(),
+    findAdjuntos: jest.fn(), findAdjuntoById: jest.fn(), createAdjunto: jest.fn(), softDeleteAdjunto: jest.fn(),
+  },
 }));
 jest.mock('../../src/services/s3', () => ({ getSignedDownloadUrl: jest.fn() }));
 
@@ -25,6 +30,7 @@ const { isClientOnly } = require('../../src/middleware/clientScope');
 const expedientesApp = makeApp(require('../../src/features/expedientes'));
 const tareasApp = makeApp(require('../../src/features/tareas'));
 const documentosApp = makeApp(require('../../src/features/documentos'));
+const colaboracionApp = makeApp(require('../../src/features/colaboracion'));
 
 const MI_CLIENTE = 5;
 const OTRO_CLIENTE = 9;
@@ -35,6 +41,10 @@ const TAREA_MIA = { id: 1, id_expediente: EXP_MIO.id };
 const TAREA_AJENA = { id: 2, id_expediente: EXP_AJENO.id };
 const CHECKLIST_MIO = { id: 100, id_tarea: TAREA_MIA.id };
 const CHECKLIST_AJENO = { id: 200, id_tarea: TAREA_AJENA.id };
+const COMENTARIO_MIO = { id: 300, id_tarea: TAREA_MIA.id, tipo_entidad: 'tarea' };
+const COMENTARIO_AJENO = { id: 400, id_tarea: TAREA_AJENA.id, tipo_entidad: 'tarea' };
+const ADJUNTO_MIO = { id: 500, id_tarea: TAREA_MIA.id, tipo_entidad: 'tarea' };
+const ADJUNTO_AJENO = { id: 600, id_tarea: TAREA_AJENA.id, tipo_entidad: 'tarea' };
 
 beforeEach(() => {
   // (resetMocks está activo: las implementaciones se fijan aquí, en cada prueba)
@@ -52,6 +62,15 @@ beforeEach(() => {
   repos.tareas.updateChecklistItem.mockResolvedValue(CHECKLIST_MIO);
   repos.tareas.softDeleteChecklistItem.mockResolvedValue({ id: 100 });
   repos.documentos.findAll.mockResolvedValue([]);
+  repos.colaboracion.findComentarios.mockResolvedValue([]);
+  repos.colaboracion.createComentario.mockResolvedValue(COMENTARIO_MIO);
+  repos.colaboracion.findComentarioById.mockImplementation(async (id) => ({ 300: COMENTARIO_MIO, 400: COMENTARIO_AJENO })[id] ?? null);
+  repos.colaboracion.updateComentario.mockResolvedValue(COMENTARIO_MIO);
+  repos.colaboracion.softDeleteComentario.mockResolvedValue({ id: 300 });
+  repos.colaboracion.findAdjuntos.mockResolvedValue([]);
+  repos.colaboracion.createAdjunto.mockResolvedValue(ADJUNTO_MIO);
+  repos.colaboracion.findAdjuntoById.mockImplementation(async (id) => ({ 500: ADJUNTO_MIO, 600: ADJUNTO_AJENO })[id] ?? null);
+  repos.colaboracion.softDeleteAdjunto.mockResolvedValue({ id: 500 });
 });
 
 describe('isClientOnly', () => {
@@ -178,6 +197,81 @@ describe('Tareas', () => {
     test('el personal de la firma accede al checklist de cualquier tarea', async () => {
       expect((await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', adminToken())).status).toBe(200);
     });
+  });
+});
+
+describe('Comentarios y adjuntos de tarea', () => {
+  test('GET comentarios de la tarea de otro cliente → 404 y no se consulta', async () => {
+    const res = await request(colaboracionApp)
+      .get(`/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`)
+      .set('Authorization', miToken());
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.findComentarios).not.toHaveBeenCalled();
+  });
+
+  test('POST comentario en la tarea de otro cliente → 404 y no se crea', async () => {
+    const res = await request(colaboracionApp)
+      .post('/comentarios')
+      .set('Authorization', miToken())
+      .send({ tipo_entidad: 'tarea', id_tarea: TAREA_AJENA.id, contenido: 'Intento ajeno' });
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.createComentario).not.toHaveBeenCalled();
+  });
+
+  test('PUT a un comentario de la tarea de otro cliente → 404 y no se actualiza', async () => {
+    const res = await request(colaboracionApp)
+      .put(`/comentarios/${COMENTARIO_AJENO.id}`)
+      .set('Authorization', miToken())
+      .send({ contenido: 'Editado' });
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.updateComentario).not.toHaveBeenCalled();
+  });
+
+  test('DELETE de un comentario de la tarea de otro cliente → 404 y no se borra', async () => {
+    const res = await request(colaboracionApp).delete(`/comentarios/${COMENTARIO_AJENO.id}`).set('Authorization', miToken());
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.softDeleteComentario).not.toHaveBeenCalled();
+  });
+
+  test('los comentarios de su propia tarea sí son accesibles', async () => {
+    expect((await request(colaboracionApp).get(`/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`).set('Authorization', miToken())).status).toBe(200);
+    expect((await request(colaboracionApp).post('/comentarios').set('Authorization', miToken()).send({ tipo_entidad: 'tarea', id_tarea: TAREA_MIA.id, contenido: 'ok' })).status).toBe(201);
+    expect((await request(colaboracionApp).put(`/comentarios/${COMENTARIO_MIO.id}`).set('Authorization', miToken()).send({ contenido: 'ok' })).status).toBe(200);
+    expect((await request(colaboracionApp).delete(`/comentarios/${COMENTARIO_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
+  });
+
+  test('GET adjuntos de la tarea de otro cliente → 404 y no se consulta', async () => {
+    const res = await request(colaboracionApp)
+      .get(`/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`)
+      .set('Authorization', miToken());
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.findAdjuntos).not.toHaveBeenCalled();
+  });
+
+  test('POST adjunto en la tarea de otro cliente → 404 y no se crea', async () => {
+    const res = await request(colaboracionApp)
+      .post('/adjuntos')
+      .set('Authorization', miToken())
+      .send({ tipo_entidad: 'tarea', id_tarea: TAREA_AJENA.id, nombre_archivo: 'x.pdf' });
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.createAdjunto).not.toHaveBeenCalled();
+  });
+
+  test('DELETE de un adjunto de la tarea de otro cliente → 404 y no se borra', async () => {
+    const res = await request(colaboracionApp).delete(`/adjuntos/${ADJUNTO_AJENO.id}`).set('Authorization', miToken());
+    expect(res.status).toBe(404);
+    expect(repos.colaboracion.softDeleteAdjunto).not.toHaveBeenCalled();
+  });
+
+  test('los adjuntos de su propia tarea sí son accesibles', async () => {
+    expect((await request(colaboracionApp).get(`/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`).set('Authorization', miToken())).status).toBe(200);
+    expect((await request(colaboracionApp).post('/adjuntos').set('Authorization', miToken()).send({ tipo_entidad: 'tarea', id_tarea: TAREA_MIA.id, nombre_archivo: 'x.pdf' })).status).toBe(201);
+    expect((await request(colaboracionApp).delete(`/adjuntos/${ADJUNTO_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
+  });
+
+  test('el personal de la firma accede a comentarios y adjuntos de cualquier tarea', async () => {
+    expect((await request(colaboracionApp).get(`/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`).set('Authorization', adminToken())).status).toBe(200);
+    expect((await request(colaboracionApp).get(`/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`).set('Authorization', adminToken())).status).toBe(200);
   });
 });
 
