@@ -4,6 +4,7 @@ process.env.ACCESS_TOKEN_SECRET = 'test-access-secret';
 
 jest.mock('../../src/repositories', () => ({
   expedientes: { findById: jest.fn() },
+  users: { getRoles: jest.fn() },
   tareas: {
     findAll:                 jest.fn(),
     count:                   jest.fn(),
@@ -127,6 +128,30 @@ describe('POST /tareas', () => {
 
     expect(res.status).toBe(403);
   });
+
+  it('returns 400 when id_usuario_asignado is a cliente-only user', async () => {
+    repos.users.getRoles.mockResolvedValue([{ id: 1, nombre: 'cliente' }]);
+
+    const res = await request(app)
+      .post('/')
+      .set('Authorization', lawyerToken())
+      .send({ titulo: 'Revisar contrato', id_expediente: 5, id_estado_tarea: 1, id_usuario_asignado: 9 });
+
+    expect(res.status).toBe(400);
+    expect(repos.tareas.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 201 when id_usuario_asignado tiene un rol de equipo', async () => {
+    repos.users.getRoles.mockResolvedValue([{ id: 2, nombre: 'abogado' }]);
+    repos.tareas.create.mockResolvedValue(TAREA);
+
+    const res = await request(app)
+      .post('/')
+      .set('Authorization', lawyerToken())
+      .send({ titulo: 'Revisar contrato', id_expediente: 5, id_estado_tarea: 1, id_usuario_asignado: 2 });
+
+    expect(res.status).toBe(201);
+  });
 });
 
 describe('PUT /tareas/:id', () => {
@@ -146,6 +171,18 @@ describe('PUT /tareas/:id', () => {
 
     const res = await request(app).put('/99').set('Authorization', adminToken()).send({});
     expect(res.status).toBe(404);
+  });
+
+  it('returns 400 when reassigning to a cliente-only user', async () => {
+    repos.users.getRoles.mockResolvedValue([{ id: 1, nombre: 'cliente' }]);
+
+    const res = await request(app)
+      .put('/1')
+      .set('Authorization', adminToken())
+      .send({ id_usuario_asignado: 9 });
+
+    expect(res.status).toBe(400);
+    expect(repos.tareas.update).not.toHaveBeenCalled();
   });
 });
 

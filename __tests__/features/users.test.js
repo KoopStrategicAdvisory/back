@@ -186,6 +186,16 @@ describe('POST /users/:id/roles', () => {
 
     expect(res.status).toBe(400);
   });
+
+  it('returns 403 when trying to add a role to yourself', async () => {
+    const res = await request(app)
+      .post('/1/roles')
+      .set('Authorization', adminToken())
+      .send({ id_rol: 1 });
+
+    expect(res.status).toBe(403);
+    expect(repos.users.addRole).not.toHaveBeenCalled();
+  });
 });
 
 describe('DELETE /users/:id/roles/:rolId', () => {
@@ -207,5 +217,14 @@ describe('DELETE /users/:id/roles/:rolId', () => {
       .set('Authorization', adminToken());
 
     expect(res.status).toBe(404);
+  });
+
+  it('returns 403 when trying to remove your own role', async () => {
+    const res = await request(app)
+      .delete('/1/roles/1')
+      .set('Authorization', adminToken());
+
+    expect(res.status).toBe(403);
+    expect(repos.users.removeRole).not.toHaveBeenCalled();
   });
 });

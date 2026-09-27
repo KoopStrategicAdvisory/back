@@ -5,7 +5,11 @@ const { users } = require('../../repositories');
 
 async function handler(req, res, next) {
   try {
-    const row = await users.removeRole(Number(req.params.id), Number(req.params.rolId), req.user.sub);
+    const idUsuario = Number(req.params.id);
+    if (idUsuario === Number(req.user.sub)) {
+      return res.status(403).json({ message: 'No puedes modificar tus propios roles.' });
+    }
+    const row = await users.removeRole(idUsuario, Number(req.params.rolId), req.user.sub);
     if (!row) throw new AppError(404, 'Rol no asignado al usuario.');
     res.status(204).send();
   } catch (err) { next(err); }

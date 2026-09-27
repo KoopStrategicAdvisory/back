@@ -18,6 +18,16 @@ function isClientOnly(req) {
   return roles.every((r) => !STAFF_ROLES.has(r));
 }
 
+// Para validar a quien se le puede asignar trabajo (responsable de una tarea,
+// etc.): a diferencia de isClientOnly (que mira el token del que hace la
+// peticion), esta recibe los roles de OTRO usuario (p.ej. de users.getRoles)
+// para confirmar que sea alguien del equipo, no un cliente ni alguien sin
+// ningun rol asignado todavia.
+function tieneRolDeEquipo(roles) {
+  const nombres = Array.isArray(roles) ? roles.map((r) => String(r?.nombre ?? r).toLowerCase()) : [];
+  return nombres.some((r) => STAFF_ROLES.has(r));
+}
+
 function clienteIdOf(req) {
   const id = req.user?.id_cliente;
   return id != null ? Number(id) : null;
@@ -72,6 +82,7 @@ function assertOwnCliente(req, res, rowIdCliente) {
 
 module.exports = {
   isClientOnly,
+  tieneRolDeEquipo,
   clienteIdOf,
   scopeExpedientesQuery,
   requireOwnExpedienteQuery,
