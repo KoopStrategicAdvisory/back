@@ -79,7 +79,7 @@ describe('GET /documentos/:id', () => {
 });
 
 describe('POST /documentos', () => {
-  const EXPEDIENTE = { id: 4, numero_de_expediente: 'KOOP-2026-4' };
+  const EXPEDIENTE = { id: 4, numero_de_expediente: 'KOOP-2026-4', id_usuario: 2 };
   // Subida real: multipart con el archivo + campos, como la hace el front.
   const subir = (token, campos = { id_expediente: '4', id_tipo_documento: '1' }, { archivo = true } = {}) => {
     let req = request(app).post('/').set('Authorization', token);
@@ -138,6 +138,8 @@ describe('POST /documentos', () => {
 
 describe('PUT /documentos/:id', () => {
   it('returns 200 on update', async () => {
+    repos.documentos.findById.mockResolvedValue(DOCUMENTO);
+    repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 1 });
     repos.documentos.update.mockResolvedValue({ ...DOCUMENTO, nombre_archivo: 'demanda_v2.pdf' });
 
     const res = await request(app)
@@ -158,7 +160,8 @@ describe('PUT /documentos/:id', () => {
 
 describe('DELETE /documentos/:id', () => {
   it('returns 204 y borra también el archivo en S3', async () => {
-    repos.documentos.findById.mockResolvedValue({ id: 1, url_storage: 'documentos/KOOP-2026-4/1-demanda.pdf' });
+    repos.documentos.findById.mockResolvedValue({ id: 1, id_expediente: 4, url_storage: 'documentos/KOOP-2026-4/1-demanda.pdf' });
+    repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 1 });
     repos.documentos.softDelete.mockResolvedValue({ id: 1 });
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());
@@ -175,7 +178,8 @@ describe('DELETE /documentos/:id', () => {
   });
 
   it('si S3 falla, el documento NO se marca como borrado (mejor uno de más que uno huérfano)', async () => {
-    repos.documentos.findById.mockResolvedValue({ id: 1, url_storage: 'documentos/x/1-a.pdf' });
+    repos.documentos.findById.mockResolvedValue({ id: 1, id_expediente: 4, url_storage: 'documentos/x/1-a.pdf' });
+    repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 1 });
     s3.deleteObject.mockRejectedValue(new Error('S3 caído'));
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());

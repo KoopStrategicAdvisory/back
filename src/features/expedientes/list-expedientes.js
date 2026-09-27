@@ -6,14 +6,16 @@ const { expedientes } = require('../../repositories');
 async function handler(req, res, next) {
   try {
     const { search, id_usuario, id_cliente, id_estado_proceso, active = 'true', limit = '50', offset = '0' } = req.query;
-    // req.forcedIdCliente lo pone scopeExpedientesQuery cuando el usuario
-    // autenticado es solo-cliente: pisa cualquier id_cliente de la query.
+    // req.forcedIdCliente/req.forcedIdUsuario los pone scopeExpedientesQuery
+    // cuando quien pregunta es solo-cliente o staff que no ve todos los
+    // expedientes: pisan cualquier id_cliente/id_usuario de la query.
     const idClienteFilter = req.forcedIdCliente ?? (id_cliente ? Number(id_cliente) : undefined);
+    const idUsuarioFilter = req.forcedIdUsuario ?? (id_usuario ? Number(id_usuario) : undefined);
     const [data, total] = await Promise.all([
       expedientes.findAll({
         con_radicado: req.query.con_radicado === 'true',
         search,
-        id_usuario: id_usuario ? Number(id_usuario) : undefined,
+        id_usuario: idUsuarioFilter,
         id_cliente: idClienteFilter,
         id_estado_proceso: id_estado_proceso ? Number(id_estado_proceso) : undefined,
         active: active !== 'false',
@@ -23,7 +25,7 @@ async function handler(req, res, next) {
       expedientes.count({
         con_radicado: req.query.con_radicado === 'true',
         search,
-        id_usuario: id_usuario ? Number(id_usuario) : undefined,
+        id_usuario: idUsuarioFilter,
         id_cliente: idClienteFilter,
         id_estado_proceso: id_estado_proceso ? Number(id_estado_proceso) : undefined,
         active: active !== 'false',

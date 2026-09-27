@@ -23,9 +23,11 @@ const clientes   = require('../../src/repositories/clientes');
 const expedientes = require('../../src/repositories/expedientes');
 const tareas     = require('../../src/repositories/tareas');
 const audiencias = require('../../src/repositories/audiencias');
+const actuaciones = require('../../src/repositories/actuaciones');
+const documentos  = require('../../src/repositories/documentos');
 const calendario = require('../../src/repositories/calendario');
 const financiero = require('../../src/repositories/financiero');
-const { seedRoles, seedUser, assignRole, seedMateria, seedEstadoEtapa } = require('../functional/helpers');
+const { seedRoles, seedUser, assignRole, seedMateria, seedEstadoEtapa, seedTipoActuacion } = require('../functional/helpers');
 
 let adminId, lawyerId, adminRoleId, lawyerRoleId;
 let clienteId, expedienteId, comboId, estadoEtapaId;
@@ -233,6 +235,16 @@ describe('Repositorio expedientes', () => {
     const rows = await expedientes.findAll();
     expect(rows.every((e) => e.active === true)).toBe(true);
   });
+
+  test('findIdsByUsuario devuelve solo los ids de expedientes activos de ese abogado', async () => {
+    const row = await expedientes.create({
+      numero_de_expediente: 'INT-EXP-IDS',
+      id_tipo_proc_subtipo_proc_tipo_pre: comboId,
+    }, lawyerId);
+    const ids = await expedientes.findIdsByUsuario(lawyerId);
+    expect(ids).toContain(Number(row.id));
+    expect(ids).not.toContain(expedienteId); // ya fue soft-deleted arriba
+  });
 });
 
 // ─── tareas ────────────────────────────────────────────────────────────────
@@ -327,6 +339,52 @@ describe('Repositorio tareas', () => {
   test('findChecklist no devuelve items inactivos', async () => {
     const items = await tareas.findChecklist(tareaId);
     expect(items.every((i) => i.active !== false)).toBe(true);
+  });
+});
+
+// ─── actuaciones y documentos (filtro id_expediente_in) ─────────────────────
+
+describe('Repositorio actuaciones y documentos — filtro id_expediente_in', () => {
+  let expA, expB, tipoActuacionId, tipoDocumentoId;
+
+  beforeAll(async () => {
+    const db = await getDb();
+    ({ tipoActuacionId } = await seedTipoActuacion(db));
+
+    await db.query(`INSERT INTO tipo_documento (nombre) VALUES ('Memorial') ON CONFLICT (nombre) DO NOTHING`);
+    const { rows: [td] } = await db.query(`SELECT id FROM tipo_documento WHERE nombre = 'Memorial'`);
+    tipoDocumentoId = Number(td.id);
+
+    const { rows: [a] } = await db.query(
+      `INSERT INTO expediente (id_usuario, numero_de_expediente, id_tipo_proc_subtipo_proc_tipo_pre) VALUES ($1,'INT-SCOPE-A',$2) RETURNING id`,
+      [lawyerId, comboId]
+    );
+    const { rows: [b] } = await db.query(
+      `INSERT INTO expediente (id_usuario, numero_de_expediente, id_tipo_proc_subtipo_proc_tipo_pre) VALUES ($1,'INT-SCOPE-B',$2) RETURNING id`,
+      [adminId, comboId]
+    );
+    expA = Number(a.id);
+    expB = Number(b.id);
+
+    await actuaciones.create({ id_expediente: expA, fecha: '2026-05-01', id_tipo_actuacion: tipoActuacionId, titulo: 'Actuación A' }, lawyerId);
+    await actuaciones.create({ id_expediente: expB, fecha: '2026-05-02', id_tipo_actuacion: tipoActuacionId, titulo: 'Actuación B' }, adminId);
+
+    await documentos.create({ id_expediente: expA, id_tipo_documento: tipoDocumentoId, nombre_archivo: 'doc-a.pdf', url_storage: 'documentos/doc-a.pdf' }, lawyerId);
+    await documentos.create({ id_expediente: expB, id_tipo_documento: tipoDocumentoId, nombre_archivo: 'doc-b.pdf', url_storage: 'documentos/doc-b.pdf' }, adminId);
+  });
+
+  test('actuaciones.findAll con id_expediente_in solo devuelve las de los expedientes indicados', async () => {
+    const rows = await actuaciones.findAll({ id_expediente_in: [expA] });
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(rows.every((r) => Number(r.id_expediente) === expA)).toBe(true);
+    expect(rows.some((r) => Number(r.id_expediente) === expB)).toBe(false);
+  });
+
+  test('documentos.findAll con id_expediente_in solo devuelve los de los expedientes indicados', async () => {
+    const rows = await documentos.findAll({ id_expediente_in: [expA] });
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(rows.every((r) => Number(r.id_expediente) === expA)).toBe(true);
+    expect(rows.some((r) => Number(r.id_expediente) === expB)).toBe(false);
   });
 });
 

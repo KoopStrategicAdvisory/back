@@ -1,5 +1,7 @@
 'use strict';
 const { authenticate, requireRoles } = require('../../middleware/auth');
+const { assertOwnExpediente } = require('../../middleware/clientScope');
+const AppError = require('../../errors/AppError');
 const { expedientes } = require('../../repositories');
 
 // Genera las etapas (y tareas ligadas) de este expediente a partir del iter
@@ -8,6 +10,9 @@ const { expedientes } = require('../../repositories');
 async function handler(req, res, next) {
   try {
     const idExpediente = Number(req.params.id);
+    const exp = await expedientes.findById(idExpediente);
+    if (!exp) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, exp.id_usuario)) return;
     const result = await expedientes.generateEtapasFromPlantilla(idExpediente, req.user.sub);
     res.json(result);
   } catch (err) { next(err); }

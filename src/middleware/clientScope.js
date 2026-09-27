@@ -33,32 +33,71 @@ function clienteIdOf(req) {
   return id != null ? Number(id) : null;
 }
 
+// Quien ve TODOS los expedientes de la firma, no solo los que le tocan como
+// abogado responsable: admin/super_admin (supervision), socio (dueño de la
+// firma — hoy solo estaba anotado como comentario en seed.sql, nunca
+// implementado) y paralegal (apoyo transversal a cualquier expediente, no
+// suele ser responsable de ninguno). El resto del staff (abogado, asociado,
+// junior, secretario, contador, emprendedor) solo ve lo suyo.
+const VE_TODO_EXPEDIENTES_ROLES = new Set(['admin', 'super_admin', 'socio', 'paralegal']);
+
+function puedeVerTodosLosExpedientes(req) {
+  const roles = Array.isArray(req.user?.roles) ? req.user.roles.map((r) => String(r).toLowerCase()) : [];
+  return roles.some((r) => VE_TODO_EXPEDIENTES_ROLES.has(r));
+}
+
 // Para GET /expedientes (lista): si el usuario es solo-cliente, valida que
 // tenga cliente vinculado y deja el id disponible en req.forcedIdCliente
 // para que el handler lo use en vez de lo que venga en la query (se hace asi,
 // sin mutar req.query, porque en Express 5 req.query es un getter que se
 // recalcula en cada acceso — mutarlo en un middleware no persiste al handler).
 function scopeExpedientesQuery(req, res, next) {
-  if (!isClientOnly(req)) return next();
-  const idCliente = clienteIdOf(req);
-  if (!idCliente) return res.status(403).json({ message: 'Tu cuenta no está vinculada a ningún cliente.' });
-  req.forcedIdCliente = idCliente;
+  if (isClientOnly(req)) {
+    const idCliente = clienteIdOf(req);
+    if (!idCliente) return res.status(403).json({ message: 'Tu cuenta no está vinculada a ningún cliente.' });
+    req.forcedIdCliente = idCliente;
+    return next();
+  }
+  // Staff que no ve todos los expedientes: se acota a los propios sin
+  // importar que id_usuario venga en la query (igual que forcedIdCliente,
+  // esto PISA cualquier valor pedido — si no, un abogado podia ver los de
+  // otro con solo poner su id). Antes esto era una convencion del frontend
+  // (MisExpedientes), no algo forzado por el servidor.
+  if (!puedeVerTodosLosExpedientes(req)) {
+    req.forcedIdUsuario = Number(req.user?.sub);
+  }
   next();
 }
 
 // Para endpoints que reciben id_expediente por query (tareas, actuaciones,
 // audiencias, documentos): exige el parametro y verifica que ese expediente
-// sea del cliente autenticado antes de dejar pasar la peticion.
+// sea del cliente autenticado (o, si no es cliente, que el staff que pregunta
+// sea el abogado responsable de ese expediente o pueda ver todos) antes de
+// dejar pasar la peticion. Si no viene id_expediente y quien pregunta es
+// staff que no ve todo, deja pasar sin bloquear — el propio handler acota
+// "todo lo mio" con id_expediente_in antes de consultar el repositorio.
 function requireOwnExpedienteQuery(findExpedienteById) {
   return async (req, res, next) => {
-    if (!isClientOnly(req)) return next();
-    const idCliente = clienteIdOf(req);
-    if (!idCliente) return res.status(403).json({ message: 'Tu cuenta no está vinculada a ningún cliente.' });
     const idExpediente = req.query.id_expediente ? Number(req.query.id_expediente) : null;
-    if (!idExpediente) return res.status(400).json({ message: 'id_expediente es requerido.' });
+
+    if (isClientOnly(req)) {
+      const idCliente = clienteIdOf(req);
+      if (!idCliente) return res.status(403).json({ message: 'Tu cuenta no está vinculada a ningún cliente.' });
+      if (!idExpediente) return res.status(400).json({ message: 'id_expediente es requerido.' });
+      try {
+        const exp = await findExpedienteById(idExpediente);
+        if (!exp || Number(exp.id_cliente) !== idCliente) {
+          return res.status(404).json({ message: 'No encontrado.' });
+        }
+        return next();
+      } catch (err) { return next(err); }
+    }
+
+    if (puedeVerTodosLosExpedientes(req) || !idExpediente) return next();
+
     try {
       const exp = await findExpedienteById(idExpediente);
-      if (!exp || Number(exp.id_cliente) !== idCliente) {
+      if (!exp || Number(exp.id_usuario) !== Number(req.user?.sub)) {
         return res.status(404).json({ message: 'No encontrado.' });
       }
       next();
@@ -80,11 +119,26 @@ function assertOwnCliente(req, res, rowIdCliente) {
   return true;
 }
 
+// Analogo a assertOwnCliente pero para "soy el abogado responsable de este
+// expediente" — se usa DESPUES de assertOwnCliente (o cuando no aplica,
+// porque quien pregunta no es cliente). No hace nada si quien pregunta es
+// cliente (ya lo resolvio assertOwnCliente) o si puede ver todos.
+function assertOwnExpediente(req, res, idUsuarioResponsable) {
+  if (isClientOnly(req) || puedeVerTodosLosExpedientes(req)) return true;
+  if (Number(idUsuarioResponsable) !== Number(req.user?.sub)) {
+    res.status(404).json({ message: 'No encontrado.' });
+    return false;
+  }
+  return true;
+}
+
 module.exports = {
   isClientOnly,
   tieneRolDeEquipo,
   clienteIdOf,
+  puedeVerTodosLosExpedientes,
   scopeExpedientesQuery,
   requireOwnExpedienteQuery,
   assertOwnCliente,
+  assertOwnExpediente,
 };

@@ -1,7 +1,9 @@
 'use strict';
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
+const { assertOwnExpediente } = require('../../middleware/clientScope');
 const validate = require('../../middleware/validate');
+const AppError = require('../../errors/AppError');
 const { expedientes } = require('../../repositories');
 
 const rules = [
@@ -15,7 +17,11 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
-    const row = await expedientes.createEtapa(Number(req.params.id), req.body, req.user.sub);
+    const idExpediente = Number(req.params.id);
+    const exp = await expedientes.findById(idExpediente);
+    if (!exp) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, exp.id_usuario)) return;
+    const row = await expedientes.createEtapa(idExpediente, req.body, req.user.sub);
     res.status(201).json(row);
   } catch (err) { next(err); }
 }

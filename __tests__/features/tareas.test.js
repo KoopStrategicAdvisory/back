@@ -28,6 +28,7 @@ const repos = require('../../src/repositories');
 const app = makeApp(require('../../src/features/tareas'));
 
 const TAREA    = { id: 1, titulo: 'Revisar contrato', id_expediente: 5 };
+const EXPEDIENTE_MOCK = { id: 5, id_usuario: 2 };
 const CHECKLIST = { id: 10, descripcion: 'Verificar firma', id_tarea: 1, completado: false };
 
 describe('GET /tareas/mis-tareas', () => {
@@ -100,6 +101,7 @@ describe('GET /tareas/:id', () => {
 
 describe('POST /tareas', () => {
   it('returns 201 when tarea created', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.tareas.create.mockResolvedValue(TAREA);
 
     const res = await request(app)
@@ -130,6 +132,7 @@ describe('POST /tareas', () => {
   });
 
   it('returns 400 when id_usuario_asignado is a cliente-only user', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.users.getRoles.mockResolvedValue([{ id: 1, nombre: 'cliente' }]);
 
     const res = await request(app)
@@ -142,6 +145,7 @@ describe('POST /tareas', () => {
   });
 
   it('returns 201 when id_usuario_asignado tiene un rol de equipo', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.users.getRoles.mockResolvedValue([{ id: 2, nombre: 'abogado' }]);
     repos.tareas.create.mockResolvedValue(TAREA);
 
@@ -156,6 +160,8 @@ describe('POST /tareas', () => {
 
 describe('PUT /tareas/:id', () => {
   it('returns 200 on update', async () => {
+    repos.tareas.findById.mockResolvedValue(TAREA);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.tareas.update.mockResolvedValue({ ...TAREA, titulo: 'Updated' });
 
     const res = await request(app)
@@ -174,6 +180,8 @@ describe('PUT /tareas/:id', () => {
   });
 
   it('returns 400 when reassigning to a cliente-only user', async () => {
+    repos.tareas.findById.mockResolvedValue(TAREA);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.users.getRoles.mockResolvedValue([{ id: 1, nombre: 'cliente' }]);
 
     const res = await request(app)
@@ -188,6 +196,8 @@ describe('PUT /tareas/:id', () => {
 
 describe('DELETE /tareas/:id', () => {
   it('returns 204 on success', async () => {
+    repos.tareas.findById.mockResolvedValue(TAREA);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.tareas.softDelete.mockResolvedValue({ id: 1 });
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());

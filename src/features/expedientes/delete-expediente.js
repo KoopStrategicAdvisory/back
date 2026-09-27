@@ -1,5 +1,6 @@
 'use strict';
 const { authenticate, requireRoles } = require('../../middleware/auth');
+const { assertOwnExpediente } = require('../../middleware/clientScope');
 const AppError = require('../../errors/AppError');
 const { expedientes } = require('../../repositories');
 const { deletePrefix, documentoPrefix } = require('../../services/s3');
@@ -11,6 +12,7 @@ async function handler(req, res, next) {
     // devuelve el id) para saber que carpeta de S3 corresponde purgar.
     const existing = await expedientes.findById(id);
     if (!existing) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, existing.id_usuario)) return;
     const row = await expedientes.softDelete(id, req.user.sub);
     if (!row) throw new AppError(404, 'Expediente no encontrado.');
     // Borra en S3 todos los documentos del expediente (misma key-prefix que usa

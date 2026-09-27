@@ -40,8 +40,14 @@ const calendarioApp = makeApp(require('../../src/features/calendario'));
 const MI_CLIENTE = 5;
 const OTRO_CLIENTE = 9;
 const miToken = () => clientToken({ id_cliente: MI_CLIENTE });
-const EXP_MIO = { id: 10, id_cliente: MI_CLIENTE, numero_de_expediente: 'KOOP-2026-10' };
-const EXP_AJENO = { id: 20, id_cliente: OTRO_CLIENTE, numero_de_expediente: 'KOOP-2026-20' };
+// id_usuario en EXP_MIO/EXP_AJENO coincide con el sub de lawyerToken()/OTRO_ABOGADO
+// para poder probar tambien el scope de "abogado responsable", no solo el de cliente.
+const OTRO_ABOGADO = 77;
+const otroAbogadoToken = () => lawyerToken({ sub: String(OTRO_ABOGADO) });
+const socioToken = () => lawyerToken({ roles: ['socio'] });
+const paralegalToken = () => lawyerToken({ roles: ['paralegal'] });
+const EXP_MIO = { id: 10, id_cliente: MI_CLIENTE, id_usuario: 2, numero_de_expediente: 'KOOP-2026-10' };
+const EXP_AJENO = { id: 20, id_cliente: OTRO_CLIENTE, id_usuario: OTRO_ABOGADO, numero_de_expediente: 'KOOP-2026-20' };
 const TAREA_MIA = { id: 1, id_expediente: EXP_MIO.id };
 const TAREA_AJENA = { id: 2, id_expediente: EXP_AJENO.id };
 const CHECKLIST_MIO = { id: 100, id_tarea: TAREA_MIA.id };
@@ -113,9 +119,41 @@ describe('Expedientes', () => {
     expect(res.body).not.toHaveProperty('numero_de_expediente');
   });
 
-  test('el personal de la firma sí ve cualquiera', async () => {
-    for (const token of [adminToken(), lawyerToken()]) {
+  test('admin/socio/paralegal sí ven cualquiera', async () => {
+    for (const token of [adminToken(), socioToken(), paralegalToken()]) {
       expect((await request(expedientesApp).get('/20').set('Authorization', token)).status).toBe(200);
+    }
+  });
+});
+
+describe('Abogado responsable de un expediente (no ve/edita los de otro)', () => {
+  test('un abogado ve su propio expediente', async () => {
+    expect((await request(expedientesApp).get('/10').set('Authorization', lawyerToken())).status).toBe(200);
+  });
+
+  test('un abogado NO ve el expediente de otro abogado → 404', async () => {
+    const res = await request(expedientesApp).get('/20').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+  });
+
+  test('el abogado responsable de ese otro expediente sí lo ve', async () => {
+    expect((await request(expedientesApp).get('/20').set('Authorization', otroAbogadoToken())).status).toBe(200);
+  });
+
+  test('las tareas del expediente de otro abogado → 404 al listar por id_expediente', async () => {
+    const res = await request(tareasApp).get(`/?id_expediente=${EXP_AJENO.id}`).set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.tareas.findAll).not.toHaveBeenCalled();
+  });
+
+  test('la tarea de otro abogado → 404 al pedirla por id', async () => {
+    const res = await request(tareasApp).get(`/${TAREA_AJENA.id}`).set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+  });
+
+  test('socio/paralegal sí ven la tarea de cualquier abogado', async () => {
+    for (const token of [socioToken(), paralegalToken()]) {
+      expect((await request(tareasApp).get(`/${TAREA_AJENA.id}`).set('Authorization', token)).status).toBe(200);
     }
   });
 });

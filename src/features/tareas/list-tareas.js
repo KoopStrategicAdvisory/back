@@ -1,6 +1,6 @@
 'use strict';
 const { authenticate } = require('../../middleware/auth');
-const { requireOwnExpedienteQuery } = require('../../middleware/clientScope');
+const { requireOwnExpedienteQuery, isClientOnly, puedeVerTodosLosExpedientes } = require('../../middleware/clientScope');
 const { tareas, expedientes } = require('../../repositories');
 
 async function handler(req, res, next) {
@@ -14,6 +14,11 @@ async function handler(req, res, next) {
       vencidas: vencidas === 'true',
       active: active !== 'false',
     };
+    // Sin id_expediente puntual (p.ej. Tareas/Kanban pidiendo "todo lo mio"):
+    // un abogado que no ve todos los expedientes queda acotado a los suyos.
+    if (!filters.id_expediente && !isClientOnly(req) && !puedeVerTodosLosExpedientes(req)) {
+      filters.id_expediente_in = await expedientes.findIdsByUsuario(Number(req.user.sub));
+    }
     const [data, total] = await Promise.all([
       tareas.findAll({ ...filters, limit: Number(limit), offset: Number(offset) }),
       tareas.count(filters),

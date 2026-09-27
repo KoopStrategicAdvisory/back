@@ -2,6 +2,7 @@
 const multer  = require('multer');
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
+const { assertOwnExpediente } = require('../../middleware/clientScope');
 const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
 const { documentos, expedientes } = require('../../repositories');
@@ -33,6 +34,7 @@ async function handler(req, res, next) {
     const idExpediente = Number(req.body.id_expediente);
     const expediente = await expedientes.findById(idExpediente);
     if (!expediente) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, expediente.id_usuario)) return;
     const idTipoDocumento = Number(req.body.id_tipo_documento);
     const idEtapa = req.body.id_expediente_etapa ? Number(req.body.id_expediente_etapa) : undefined;
     const descripcion = req.body.descripcion || undefined;

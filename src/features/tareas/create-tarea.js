@@ -1,10 +1,10 @@
 'use strict';
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
-const { tieneRolDeEquipo } = require('../../middleware/clientScope');
+const { tieneRolDeEquipo, assertOwnExpediente } = require('../../middleware/clientScope');
 const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
-const { tareas, users } = require('../../repositories');
+const { tareas, users, expedientes } = require('../../repositories');
 
 const rules = [
   body('titulo').trim().notEmpty().withMessage('El título es requerido.'),
@@ -18,6 +18,9 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
+    const exp = await expedientes.findById(Number(req.body.id_expediente));
+    if (!exp) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, exp.id_usuario)) return;
     if (req.body.id_usuario_asignado) {
       const roles = await users.getRoles(Number(req.body.id_usuario_asignado));
       if (!tieneRolDeEquipo(roles)) throw new AppError(400, 'No se puede asignar una tarea a un cliente.');

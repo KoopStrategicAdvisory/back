@@ -1,6 +1,7 @@
 'use strict';
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
+const { assertOwnExpediente } = require('../../middleware/clientScope');
 const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
 const { expedientes } = require('../../repositories');
@@ -25,6 +26,8 @@ async function handler(req, res, next) {
   try {
     const id = Number(req.params.id);
     const before = await expedientes.findById(id);
+    if (!before) throw new AppError(404, 'Expediente no encontrado.');
+    if (!assertOwnExpediente(req, res, before.id_usuario)) return;
     const row = await expedientes.update(id, req.body, req.user.sub);
     if (!row) throw new AppError(404, 'Expediente no encontrado.');
 

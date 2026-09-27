@@ -139,6 +139,7 @@ describe('POST /expedientes', () => {
 
 describe('PUT /expedientes/:id', () => {
   it('returns 200 on successful update', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
     repos.expedientes.update.mockResolvedValue({ ...EXPEDIENTE, numero_de_expediente: 'EXP-002' });
 
     const res = await request(app)
@@ -192,6 +193,7 @@ describe('GET /expedientes/:id/etapas', () => {
 
 describe('POST /expedientes/:id/etapas', () => {
   it('returns 201 when etapa created', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
     repos.expedientes.createEtapa.mockResolvedValue(ETAPA);
 
     const res = await request(app)
@@ -208,6 +210,7 @@ describe('POST /expedientes/:id/etapas', () => {
 
 describe('PUT /expedientes/:id/etapas/:etapaId', () => {
   it('returns 200 when etapa updated', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
     repos.expedientes.updateEtapa.mockResolvedValue(ETAPA);
 
     const res = await request(app)

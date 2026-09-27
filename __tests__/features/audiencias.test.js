@@ -21,6 +21,7 @@ const repos = require('../../src/repositories');
 const app = makeApp(require('../../src/features/audiencias'));
 
 const AUDIENCIA = { id: 1, id_expediente: 7, fecha_audiencia: '2026-03-10', sala: 'Sala 3' };
+const EXPEDIENTE_MOCK = { id: 7, id_usuario: 2 };
 
 describe('GET /audiencias/proximas', () => {
   it('returns 200 with upcoming hearings', async () => {
@@ -82,6 +83,7 @@ describe('GET /audiencias/:id', () => {
 
 describe('POST /audiencias', () => {
   it('returns 201 when created', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.audiencias.create.mockResolvedValue(AUDIENCIA);
 
     const res = await request(app)
@@ -123,6 +125,8 @@ describe('POST /audiencias', () => {
 
 describe('PUT /audiencias/:id', () => {
   it('returns 200 on update', async () => {
+    repos.audiencias.findById.mockResolvedValue(AUDIENCIA);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.audiencias.update.mockResolvedValue({ ...AUDIENCIA, sala: 'Sala 5' });
 
     const res = await request(app)
@@ -144,6 +148,8 @@ describe('PUT /audiencias/:id', () => {
 
 describe('DELETE /audiencias/:id', () => {
   it('returns 204 on success', async () => {
+    repos.audiencias.findById.mockResolvedValue(AUDIENCIA);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.audiencias.softDelete.mockResolvedValue({ id: 1 });
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());

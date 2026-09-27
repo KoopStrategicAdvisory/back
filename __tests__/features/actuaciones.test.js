@@ -20,6 +20,7 @@ const repos = require('../../src/repositories');
 const app = makeApp(require('../../src/features/actuaciones'));
 
 const ACTUACION = { id: 1, id_expediente: 5, fecha_actuacion: '2026-01-15', descripcion: 'Presentación de demanda' };
+const EXPEDIENTE_MOCK = { id: 5, id_usuario: 2 };
 
 describe('GET /actuaciones', () => {
   it('returns 200 with filtered list', async () => {
@@ -60,6 +61,7 @@ describe('GET /actuaciones/:id', () => {
 
 describe('POST /actuaciones', () => {
   it('returns 201 when created', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.actuaciones.create.mockResolvedValue(ACTUACION);
 
     const res = await request(app)
@@ -102,6 +104,8 @@ describe('POST /actuaciones', () => {
 
 describe('PUT /actuaciones/:id', () => {
   it('returns 200 on update', async () => {
+    repos.actuaciones.findById.mockResolvedValue(ACTUACION);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.actuaciones.update.mockResolvedValue({ ...ACTUACION, descripcion: 'Actualizado' });
 
     const res = await request(app)
@@ -127,6 +131,8 @@ describe('PUT /actuaciones/:id', () => {
 
 describe('DELETE /actuaciones/:id', () => {
   it('returns 204 on success', async () => {
+    repos.actuaciones.findById.mockResolvedValue(ACTUACION);
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
     repos.actuaciones.softDelete.mockResolvedValue({ id: 1 });
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());

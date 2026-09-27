@@ -10,12 +10,13 @@ const BASE_SELECT = `
   LEFT JOIN users u           ON u.id  = d.id_usuario_carga
 `;
 
-async function findAll({ id_expediente, id_expediente_etapa, visibilidad_cliente, active = true, limit = 50, offset = 0 } = {}) {
+async function findAll({ id_expediente, id_expediente_etapa, id_expediente_in, visibilidad_cliente, active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
   const conds = ['d.active = $1'];
   if (id_expediente)       { vals.push(id_expediente);       conds.push(`d.id_expediente = $${vals.length}`); }
   if (id_expediente_etapa) { vals.push(id_expediente_etapa); conds.push(`d.id_expediente_etapa = $${vals.length}`); }
+  if (id_expediente_in)    { vals.push(id_expediente_in);    conds.push(`d.id_expediente = ANY($${vals.length}::bigint[])`); }
   if (visibilidad_cliente != null) { vals.push(visibilidad_cliente); conds.push(`d.visibilidad_cliente = $${vals.length}`); }
   const { rows } = await db.query(
     `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY d.fecha_carga DESC LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,

@@ -275,3 +275,68 @@ describe('Eliminación de expediente', () => {
     expect(res.body.data.every((e) => e.id !== expedienteId)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Un abogado solo ve/edita sus propios expedientes (y lo que cuelga de ellos);
+// admin sigue viendo cualquiera.
+// ---------------------------------------------------------------------------
+
+describe('Scope por abogado responsable', () => {
+  let otroLawyerToken;
+  let expedienteDeOtro;
+
+  beforeAll(async () => {
+    const db = await getDb();
+    const roles = await seedRoles(db);
+    const otroLawyer = await seedUser(db, {
+      nombre: 'Otro Abogado Exp', email: 'otro-lawyer-exp@koop.test', password: 'Lawyer1234!',
+    });
+    await assignRole(db, otroLawyer.id, roles.lawyerRoleId);
+    otroLawyerToken = tokenFor({ id: otroLawyer.id, nombre: otroLawyer.nombre, email: otroLawyer.email, roles: ['abogado'] });
+
+    const res = await request(app)
+      .post('/api/expedientes')
+      .set('Authorization', `Bearer ${otroLawyerToken}`)
+      .send(datosExpediente(comboId, { numero_de_expediente: 'EXP-2026-SCOPE' }));
+    expedienteDeOtro = res.body.id;
+  });
+
+  test('el abogado original NO ve el expediente del otro → 404', async () => {
+    const res = await request(app)
+      .get(`/api/expedientes/${expedienteDeOtro}`)
+      .set('Authorization', `Bearer ${lawyerToken}`);
+    expect(res.status).toBe(404);
+  });
+
+  test('el abogado original tampoco lo ve listado por id_usuario propio', async () => {
+    const res = await request(app)
+      .get('/api/expedientes')
+      .set('Authorization', `Bearer ${lawyerToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.every((e) => e.id !== expedienteDeOtro)).toBe(true);
+  });
+
+  test('el abogado original no puede editarlo → 404', async () => {
+    const res = await request(app)
+      .put(`/api/expedientes/${expedienteDeOtro}`)
+      .set('Authorization', `Bearer ${lawyerToken}`)
+      .send({ juzgado_o_autoridad_que_conoce: 'Intento ajeno' });
+    expect(res.status).toBe(404);
+  });
+
+  test('el dueño sí lo ve y lo edita', async () => {
+    expect((await request(app).get(`/api/expedientes/${expedienteDeOtro}`).set('Authorization', `Bearer ${otroLawyerToken}`)).status).toBe(200);
+    const res = await request(app)
+      .put(`/api/expedientes/${expedienteDeOtro}`)
+      .set('Authorization', `Bearer ${otroLawyerToken}`)
+      .send({ juzgado_o_autoridad_que_conoce: 'Juzgado propio' });
+    expect(res.status).toBe(200);
+  });
+
+  test('admin sí ve el expediente de cualquiera', async () => {
+    const res = await request(app)
+      .get(`/api/expedientes/${expedienteDeOtro}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+  });
+});

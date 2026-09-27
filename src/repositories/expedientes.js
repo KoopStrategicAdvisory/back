@@ -86,6 +86,18 @@ async function findByNumero(numero_de_expediente) {
   return rows[0] ?? null;
 }
 
+// Para acotar listados de tareas/audiencias/documentos/actuaciones a "los
+// mios" cuando un abogado (que no ve todos los expedientes) pide todo sin
+// filtrar por id_expediente puntual — solo los ids, no hace falta el JOIN
+// completo de BASE_SELECT.
+async function findIdsByUsuario(idUsuario) {
+  const db = await getDb();
+  const { rows } = await db.query(
+    `SELECT id FROM expediente WHERE id_usuario = $1 AND active = TRUE`, [idUsuario]
+  );
+  return rows.map((r) => Number(r.id));
+}
+
 async function create(data, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(`
@@ -318,7 +330,7 @@ async function generateEtapasFromPlantilla(id_expediente, userId) {
 }
 
 module.exports = {
-  findAll, count, findById, findByNumero, create, update, softDelete,
+  findAll, count, findById, findByNumero, findIdsByUsuario, create, update, softDelete,
   findEtapas, findEtapaById, createEtapa, updateEtapa, softDeleteEtapa,
   generateEtapasFromPlantilla,
 };

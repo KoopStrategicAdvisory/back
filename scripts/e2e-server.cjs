@@ -96,6 +96,7 @@ const PASSWORD = 'E2eTest12345!';
 const USERS = [
   { nombre: 'E2E Admin', email: 'e2e.admin@koop.test', rol: 'admin' },
   { nombre: 'E2E Abogado', email: 'e2e.abogado@koop.test', rol: 'abogado' },
+  { nombre: 'E2E Abogado Dos', email: 'e2e.abogado2@koop.test', rol: 'abogado' },
   { nombre: 'E2E Cliente', email: 'e2e.cliente@koop.test', rol: 'cliente' },
 ];
 
