@@ -1,0 +1,182 @@
+'use strict';
+const { getDb, withUser } = require('../db/client');
+const tareas = require('./tareas');
+const audiencias = require('./audiencias');
+
+const BASE_SELECT = `
+  SELECT ev.*, ur.nombre AS nombre_responsable, uc.nombre AS nombre_creador,
+         COALESCE(
+           (SELECT json_agg(ec.id_cliente) FROM evento_calendario_cliente ec WHERE ec.id_evento = ev.id),
+           '[]'
+         ) AS cliente_ids
+  FROM evento_calendario ev
+  LEFT JOIN users ur ON ur.id = ev.id_usuario_responsable
+  LEFT JOIN users uc ON uc.id = ev.id_usuario_creador
+`;
+
+// Un evento es visible para un cliente si es para todos, si esta en la lista
+// de clientes objetivo, o si cuelga de uno de sus propios expedientes.
+function condicionVisibleParaCliente(idCliente, vals) {
+  vals.push(idCliente);
+  const nCliente = vals.length;
+  vals.push(idCliente);
+  const nBridge = vals.length;
+  return `(
+    ev.visible_todos_clientes = TRUE
+    OR EXISTS (SELECT 1 FROM expediente e WHERE e.id = ev.id_expediente AND e.id_cliente = $${nCliente})
+    OR EXISTS (SELECT 1 FROM evento_calendario_cliente ec WHERE ec.id_evento = ev.id AND ec.id_cliente = $${nBridge})
+  )`;
+}
+
+async function findEventos({ fecha_desde, fecha_hasta, id_expediente, id_usuario_responsable, id_cliente, active = true } = {}) {
+  const db = await getDb();
+  const vals = [active];
+  const conds = ['ev.active = $1'];
+  if (fecha_desde)             { vals.push(fecha_desde);             conds.push(`ev.fecha >= $${vals.length}`); }
+  if (fecha_hasta)             { vals.push(fecha_hasta);             conds.push(`ev.fecha <= $${vals.length}`); }
+  if (id_expediente)           { vals.push(id_expediente);           conds.push(`ev.id_expediente = $${vals.length}`); }
+  if (id_usuario_responsable)  { vals.push(id_usuario_responsable);  conds.push(`(ev.id_usuario_responsable = $${vals.length} OR ev.id_usuario_creador = $${vals.length})`); }
+  if (id_cliente)              conds.push(condicionVisibleParaCliente(id_cliente, vals));
+  const { rows } = await db.query(
+    `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY ev.fecha ASC, ev.hora ASC NULLS LAST`, vals
+  );
+  return rows;
+}
+
+async function findEventoById(id) {
+  const db = await getDb();
+  const { rows } = await db.query(`${BASE_SELECT} WHERE ev.id = $1`, [id]);
+  return rows[0] ?? null;
+}
+
+async function reemplazarClientesObjetivo(tx, idEvento, clienteIds) {
+  await tx.query(`DELETE FROM evento_calendario_cliente WHERE id_evento = $1`, [idEvento]);
+  for (const idCliente of clienteIds ?? []) {
+    await tx.query(
+      `INSERT INTO evento_calendario_cliente (id_evento, id_cliente) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+      [idEvento, idCliente]
+    );
+  }
+}
+
+async function createEvento(data, userId) {
+  return withUser(userId, async (tx) => {
+    const { rows } = await tx.query(`
+      INSERT INTO evento_calendario
+        (tipo, titulo, descripcion, fecha, hora, id_expediente, id_usuario_responsable,
+         id_usuario_creador, visible_todos_clientes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      RETURNING *
+    `, [
+      data.tipo,
+      data.titulo,
+      data.descripcion ?? null,
+      data.fecha,
+      data.hora ?? null,
+      data.id_expediente ?? null,
+      data.id_usuario_responsable ?? null,
+      userId,
+      data.visible_todos_clientes ?? false,
+    ]);
+    const evento = rows[0];
+    if (!evento.visible_todos_clientes && data.clienteIds?.length) {
+      await reemplazarClientesObjetivo(tx, evento.id, data.clienteIds);
+    }
+    return evento;
+  });
+}
+
+async function updateEvento(id, data, userId) {
+  return withUser(userId, async (tx) => {
+    const allowed = [
+      'tipo', 'titulo', 'descripcion', 'fecha', 'hora',
+      'id_expediente', 'id_usuario_responsable', 'visible_todos_clientes', 'active',
+    ];
+    const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
+    if (entries.length) {
+      const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
+      const vals = entries.map(([, v]) => v);
+      await tx.query(`UPDATE evento_calendario SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1}`, [...vals, id]);
+    }
+    if (Object.prototype.hasOwnProperty.call(data, 'clienteIds')) {
+      await reemplazarClientesObjetivo(tx, id, data.clienteIds);
+    }
+    const { rows } = await tx.query(`${BASE_SELECT} WHERE ev.id = $1`, [id]);
+    return rows[0] ?? null;
+  });
+}
+
+async function softDeleteEvento(id, userId) {
+  return withUser(userId, async (tx) => {
+    const { rows } = await tx.query(
+      `UPDATE evento_calendario SET active = FALSE, updated_at = now() WHERE id = $1 RETURNING id`, [id]
+    );
+    return rows[0] ?? null;
+  });
+}
+
+// Agenda combinada: tareas (por fecha_limite), audiencias (por fecha_programada)
+// y eventos de calendario, en un solo array plano con `tipo` para que el
+// frontend pueda pintarlos todos en el mismo calendario sin pedir 3 cosas.
+async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente, id_cliente } = {}) {
+  let idExpedienteIn;
+  if (id_cliente) {
+    const db = await getDb();
+    const { rows } = await db.query('SELECT id FROM expediente WHERE id_cliente = $1', [id_cliente]);
+    idExpedienteIn = rows.map((r) => Number(r.id));
+    if (idExpedienteIn.length === 0) {
+      const eventos = await findEventos({ fecha_desde, fecha_hasta, id_cliente });
+      return eventos.map(mapEvento);
+    }
+  }
+
+  const filtroExpediente = id_cliente ? { id_expediente_in: idExpedienteIn } : { id_expediente };
+  const filtroUsuarioTarea = id_cliente ? {} : { id_usuario_asignado: id_usuario };
+  const filtroUsuarioAudiencia = id_cliente ? {} : { id_usuario_responsable: id_usuario };
+
+  const [tareasRows, audienciasRows, eventosRows] = await Promise.all([
+    tareas.findAll({ ...filtroExpediente, ...filtroUsuarioTarea, fecha_desde, fecha_hasta, limit: 500 }),
+    audiencias.findAll({ ...filtroExpediente, ...filtroUsuarioAudiencia, fecha_desde, fecha_hasta, limit: 500 }),
+    findEventos({ fecha_desde, fecha_hasta, id_expediente, id_usuario_responsable: id_usuario, id_cliente }),
+  ]);
+
+  const agenda = [
+    ...tareasRows.map(mapTarea),
+    ...audienciasRows.map(mapAudiencia),
+    ...eventosRows.map(mapEvento),
+  ];
+  agenda.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  return agenda;
+}
+
+function mapTarea(t) {
+  return {
+    tipo: 'tarea', id: t.id, fecha: t.fecha_limite, titulo: t.titulo,
+    id_expediente: t.id_expediente, numero_de_expediente: t.numero_de_expediente,
+    id_usuario: t.id_usuario_asignado, nombre_usuario: t.nombre_asignado,
+    estado: t.nombre_estado_tarea, raw: t,
+  };
+}
+
+function mapAudiencia(a) {
+  return {
+    tipo: 'audiencia', id: a.id, fecha: a.fecha_programada, titulo: a.tipo_audiencia,
+    id_expediente: a.id_expediente,
+    id_usuario: a.id_usuario_responsable, nombre_usuario: a.nombre_responsable,
+    estado: a.estado, raw: a,
+  };
+}
+
+function mapEvento(ev) {
+  return {
+    tipo: ev.tipo, id: ev.id, fecha: ev.fecha, titulo: ev.titulo, descripcion: ev.descripcion,
+    id_expediente: ev.id_expediente,
+    id_usuario: ev.id_usuario_responsable, nombre_usuario: ev.nombre_responsable,
+    visible_todos_clientes: ev.visible_todos_clientes, cliente_ids: ev.cliente_ids,
+    raw: ev,
+  };
+}
+
+module.exports = {
+  findEventos, findEventoById, createEvento, updateEvento, softDeleteEvento, findAgenda,
+};

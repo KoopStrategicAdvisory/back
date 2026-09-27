@@ -8,11 +8,17 @@ const BASE_SELECT = `
   LEFT JOIN users u ON u.id = a.id_usuario_responsable
 `;
 
-async function findAll({ id_expediente, active = true, limit = 50, offset = 0 } = {}) {
+async function findAll({ id_expediente, id_expediente_in, id_usuario_responsable, fecha_desde, fecha_hasta, active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
   const conds = ['a.active = $1'];
-  if (id_expediente) { vals.push(id_expediente); conds.push(`a.id_expediente = $${vals.length}`); }
+  if (id_expediente)          { vals.push(id_expediente);          conds.push(`a.id_expediente = $${vals.length}`); }
+  if (id_expediente_in)       { vals.push(id_expediente_in);       conds.push(`a.id_expediente = ANY($${vals.length}::bigint[])`); }
+  if (id_usuario_responsable) { vals.push(id_usuario_responsable); conds.push(`a.id_usuario_responsable = $${vals.length}`); }
+  // fecha_programada es timestamptz: comparar fecha_hasta con <= la truncaria a
+  // medianoche y excluiria cualquier audiencia programada mas tarde ese mismo dia.
+  if (fecha_desde)             { vals.push(fecha_desde);            conds.push(`a.fecha_programada >= $${vals.length}::date`); }
+  if (fecha_hasta)             { vals.push(fecha_hasta);            conds.push(`a.fecha_programada < ($${vals.length}::date + INTERVAL '1 day')`); }
   const { rows } = await db.query(
     `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY a.fecha_programada ASC NULLS LAST LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
     [...vals, limit, offset]

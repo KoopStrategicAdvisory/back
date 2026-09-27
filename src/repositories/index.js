@@ -16,6 +16,7 @@ const colaboracion = require('./colaboracion');
 const auditoria    = require('./auditoria');
 const consultasExternas = require('./consultasExternas');
 const radicadosPublicos = require('./radicadosPublicos');
+const calendario   = require('./calendario');
 
 module.exports = {
   catalogos,
@@ -34,4 +35,5 @@ module.exports = {
   auditoria,
   consultasExternas,
   radicadosPublicos,
+  calendario,
 };

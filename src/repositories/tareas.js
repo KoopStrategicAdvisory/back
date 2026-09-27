@@ -18,8 +18,9 @@ const BASE_SELECT = `
 `;
 
 async function findAll({
-  active = true, id_expediente, id_expediente_etapa,
+  active = true, id_expediente, id_expediente_etapa, id_expediente_in,
   id_usuario_asignado, id_estado_tarea, vencidas,
+  fecha_desde, fecha_hasta,
   limit = 20, offset = 0,
 } = {}) {
   const db = await getDb();
@@ -28,8 +29,11 @@ async function findAll({
 
   if (id_expediente)       { vals.push(id_expediente);       conds.push(`t.id_expediente = $${vals.length}`); }
   if (id_expediente_etapa) { vals.push(id_expediente_etapa); conds.push(`t.id_expediente_etapa = $${vals.length}`); }
+  if (id_expediente_in)    { vals.push(id_expediente_in);    conds.push(`t.id_expediente = ANY($${vals.length}::bigint[])`); }
   if (id_usuario_asignado) { vals.push(id_usuario_asignado); conds.push(`t.id_usuario_asignado = $${vals.length}`); }
   if (id_estado_tarea)     { vals.push(id_estado_tarea);     conds.push(`t.id_estado_tarea = $${vals.length}`); }
+  if (fecha_desde)         { vals.push(fecha_desde);         conds.push(`t.fecha_limite >= $${vals.length}`); }
+  if (fecha_hasta)         { vals.push(fecha_hasta);         conds.push(`t.fecha_limite <= $${vals.length}`); }
   // "Vencida" solo tiene sentido para una tarea que sigue abierta: una tarea Completada o
   // Cancelada con fecha_limite pasada no es una tarea vencida pendiente de atender.
   if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }

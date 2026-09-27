@@ -22,6 +22,8 @@ const users      = require('../../src/repositories/users');
 const clientes   = require('../../src/repositories/clientes');
 const expedientes = require('../../src/repositories/expedientes');
 const tareas     = require('../../src/repositories/tareas');
+const audiencias = require('../../src/repositories/audiencias');
+const calendario = require('../../src/repositories/calendario');
 const financiero = require('../../src/repositories/financiero');
 const { seedRoles, seedUser, assignRole, seedMateria, seedEstadoEtapa } = require('../functional/helpers');
 
@@ -325,6 +327,100 @@ describe('Repositorio tareas', () => {
   test('findChecklist no devuelve items inactivos', async () => {
     const items = await tareas.findChecklist(tareaId);
     expect(items.every((i) => i.active !== false)).toBe(true);
+  });
+});
+
+// ─── calendario ────────────────────────────────────────────────────────────
+
+describe('Repositorio calendario', () => {
+  const FECHA = '2027-03-15';
+  let clienteIntId, expedienteIntId, estadoPendienteId;
+  let tareaAgendaId, audienciaAgendaId, eventoAgendaId;
+
+  beforeAll(async () => {
+    const db = await getDb();
+    const cliente = await clientes.create({ nombre: 'Cliente Calendario Int' }, lawyerId);
+    clienteIntId = Number(cliente.id);
+    const { rows: [exp] } = await db.query(
+      `INSERT INTO expediente (id_usuario, numero_de_expediente, id_cliente, id_tipo_proc_subtipo_proc_tipo_pre) VALUES ($1,'INT-CAL-EXP',$2,$3) RETURNING id`,
+      [lawyerId, clienteIntId, comboId]
+    );
+    expedienteIntId = Number(exp.id);
+    const { rows: [ep] } = await db.query(`SELECT id FROM estado_tarea WHERE nombre = 'Pendiente'`);
+    estadoPendienteId = Number(ep.id);
+
+    const tarea = await tareas.create({
+      titulo: 'Tarea agenda int', id_expediente: expedienteIntId,
+      id_estado_tarea: estadoPendienteId, fecha_limite: FECHA,
+    }, lawyerId);
+    tareaAgendaId = Number(tarea.id);
+
+    const audiencia = await audiencias.create({
+      id_expediente: expedienteIntId, tipo_audiencia: 'Conciliación',
+      fecha_programada: `${FECHA}T09:00:00Z`, id_usuario_responsable: lawyerId,
+    }, lawyerId);
+    audienciaAgendaId = Number(audiencia.id);
+
+    const evento = await calendario.createEvento({
+      tipo: 'reunion', titulo: 'Reunión agenda int', fecha: FECHA,
+      id_expediente: expedienteIntId, id_usuario_responsable: lawyerId,
+    }, lawyerId);
+    eventoAgendaId = Number(evento.id);
+  });
+
+  test('findAgenda combina tarea, audiencia y evento del mismo expediente y fecha', async () => {
+    const agenda = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_expediente: expedienteIntId });
+    expect(agenda.map((a) => a.tipo).sort()).toEqual(['audiencia', 'reunion', 'tarea']);
+    expect(agenda.find((a) => a.tipo === 'tarea').id).toBe(tareaAgendaId);
+    expect(agenda.find((a) => a.tipo === 'audiencia').id).toBe(audienciaAgendaId);
+    expect(agenda.find((a) => a.tipo === 'reunion').id).toBe(eventoAgendaId);
+  });
+
+  test('findAgenda para un cliente solo trae lo de su propio expediente', async () => {
+    const agenda = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: clienteIntId });
+    expect(agenda).toHaveLength(3);
+  });
+
+  test('un anuncio dirigido a clientes especificos no aparece para otro cliente', async () => {
+    const otroCliente = await clientes.create({ nombre: 'Otro Cliente Calendario Int' }, lawyerId);
+    const anuncio = await calendario.createEvento({
+      tipo: 'anuncio', titulo: 'Anuncio dirigido', fecha: FECHA,
+      visible_todos_clientes: false, clienteIds: [clienteIntId],
+    }, lawyerId);
+
+    const agendaMia = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: clienteIntId });
+    expect(agendaMia.some((a) => a.id === anuncio.id && a.tipo === 'anuncio')).toBe(true);
+
+    const agendaOtro = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: Number(otroCliente.id) });
+    expect(agendaOtro.some((a) => a.id === anuncio.id && a.tipo === 'anuncio')).toBe(false);
+  });
+
+  test('updateEvento reemplaza la lista de clientes objetivo', async () => {
+    const otroCliente = await clientes.create({ nombre: 'Otro Cliente Editable Int' }, lawyerId);
+    const evento = await calendario.createEvento({
+      tipo: 'anuncio', titulo: 'Anuncio editable', fecha: FECHA,
+      visible_todos_clientes: false, clienteIds: [clienteIntId],
+    }, lawyerId);
+    await calendario.updateEvento(evento.id, { clienteIds: [Number(otroCliente.id)] }, lawyerId);
+
+    // El id de un evento no es unico entre tipos (tarea/audiencia/evento son tablas
+    // distintas, cada una con su propia secuencia) — hay que filtrar tambien por tipo
+    // para no confundir este evento con una tarea/audiencia que tenga el mismo id.
+    const esEsteEvento = (a) => a.id === evento.id && a.tipo === 'anuncio';
+    const agendaOriginal = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: clienteIntId });
+    expect(agendaOriginal.some(esEsteEvento)).toBe(false);
+    const agendaNueva = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: Number(otroCliente.id) });
+    expect(agendaNueva.some(esEsteEvento)).toBe(true);
+  });
+
+  test('softDeleteEvento lo saca de la agenda', async () => {
+    const evento = await calendario.createEvento({ tipo: 'reunion', titulo: 'Reunión a borrar', fecha: FECHA }, lawyerId);
+    const antes = await calendario.findEventos({ fecha_desde: FECHA, fecha_hasta: FECHA });
+    expect(antes.some((e) => e.id === evento.id)).toBe(true);
+
+    await calendario.softDeleteEvento(evento.id, lawyerId);
+    const despues = await calendario.findEventos({ fecha_desde: FECHA, fecha_hasta: FECHA });
+    expect(despues.some((e) => e.id === evento.id)).toBe(false);
   });
 });
 

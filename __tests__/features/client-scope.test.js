@@ -18,6 +18,10 @@ jest.mock('../../src/repositories', () => ({
     updateComentario: jest.fn(), softDeleteComentario: jest.fn(),
     findAdjuntos: jest.fn(), findAdjuntoById: jest.fn(), createAdjunto: jest.fn(), softDeleteAdjunto: jest.fn(),
   },
+  calendario: {
+    findAgenda: jest.fn(), findEventos: jest.fn(), findEventoById: jest.fn(),
+    createEvento: jest.fn(), updateEvento: jest.fn(), softDeleteEvento: jest.fn(),
+  },
 }));
 jest.mock('../../src/services/s3', () => ({ getSignedDownloadUrl: jest.fn() }));
 
@@ -31,6 +35,7 @@ const expedientesApp = makeApp(require('../../src/features/expedientes'));
 const tareasApp = makeApp(require('../../src/features/tareas'));
 const documentosApp = makeApp(require('../../src/features/documentos'));
 const colaboracionApp = makeApp(require('../../src/features/colaboracion'));
+const calendarioApp = makeApp(require('../../src/features/calendario'));
 
 const MI_CLIENTE = 5;
 const OTRO_CLIENTE = 9;
@@ -71,6 +76,8 @@ beforeEach(() => {
   repos.colaboracion.createAdjunto.mockResolvedValue(ADJUNTO_MIO);
   repos.colaboracion.findAdjuntoById.mockImplementation(async (id) => ({ 500: ADJUNTO_MIO, 600: ADJUNTO_AJENO })[id] ?? null);
   repos.colaboracion.softDeleteAdjunto.mockResolvedValue({ id: 500 });
+  repos.calendario.findAgenda.mockResolvedValue([]);
+  repos.calendario.findEventos.mockResolvedValue([]);
 });
 
 describe('isClientOnly', () => {
@@ -302,5 +309,47 @@ describe('Documentos', () => {
     const res = await request(documentosApp).get('/3/download-url').set('Authorization', miToken());
     expect(res.status).toBe(200);
     expect(res.body.url).toBe('https://s3.example/firmada');
+  });
+});
+
+describe('Agenda del calendario', () => {
+  test('un cliente sin ficha vinculada → 403 y no se consulta', async () => {
+    const res = await request(calendarioApp)
+      .get('/agenda?fecha_desde=2027-01-01&fecha_hasta=2027-01-31')
+      .set('Authorization', clientToken());
+    expect(res.status).toBe(403);
+    expect(repos.calendario.findAgenda).not.toHaveBeenCalled();
+  });
+
+  test('un cliente pide su agenda con su propio id_cliente, no el que venga en la query', async () => {
+    const res = await request(calendarioApp)
+      .get(`/agenda?fecha_desde=2027-01-01&fecha_hasta=2027-01-31&id_cliente=${OTRO_CLIENTE}`)
+      .set('Authorization', miToken());
+    expect(res.status).toBe(200);
+    expect(repos.calendario.findAgenda).toHaveBeenCalledWith(
+      expect.objectContaining({ id_cliente: MI_CLIENTE, id_usuario: undefined })
+    );
+  });
+
+  test('el personal pide la agenda por id_usuario, sin scope de cliente', async () => {
+    const res = await request(calendarioApp)
+      .get('/agenda?fecha_desde=2027-01-01&fecha_hasta=2027-01-31&id_usuario=42')
+      .set('Authorization', adminToken());
+    expect(res.status).toBe(200);
+    expect(repos.calendario.findAgenda).toHaveBeenCalledWith(
+      expect.objectContaining({ id_usuario: 42, id_cliente: undefined })
+    );
+  });
+
+  test('la lista de eventos de un cliente sin ficha vinculada → 403', async () => {
+    const res = await request(calendarioApp).get('/eventos').set('Authorization', clientToken());
+    expect(res.status).toBe(403);
+    expect(repos.calendario.findEventos).not.toHaveBeenCalled();
+  });
+
+  test('un cliente solo puede leer eventos, nunca crear/editar/borrar', async () => {
+    expect((await request(calendarioApp).post('/eventos').set('Authorization', miToken()).send({ tipo: 'reunion', titulo: 'x', fecha: '2027-01-10' })).status).toBe(403);
+    expect((await request(calendarioApp).put('/eventos/1').set('Authorization', miToken()).send({ titulo: 'x' })).status).toBe(403);
+    expect((await request(calendarioApp).delete('/eventos/1').set('Authorization', miToken())).status).toBe(403);
   });
 });
