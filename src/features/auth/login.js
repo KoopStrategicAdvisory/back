@@ -2,6 +2,7 @@
 const { body } = require('express-validator');
 const bcrypt   = require('bcrypt');
 const validate = require('../../middleware/validate');
+const { rateLimit, correoDe } = require('../../middleware/rate-limit');
 const AppError = require('../../errors/AppError');
 const { users } = require('../../repositories');
 const { signAccessToken, signRefreshToken, refreshCookieOptions } = require('./_helpers');
@@ -49,4 +50,10 @@ async function handler(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { method: 'POST', path: '/login', middleware: [...rules, validate], handler };
+module.exports = { method: 'POST', path: '/login', middleware: [
+    // Adivinar la clave de UNA cuenta: 10 fallos cada 15 min por cuenta y desde
+    // la misma conexion. Y para probar muchas cuentas desde un mismo sitio:
+    // 100 fallos cada 15 min por conexion.
+    rateLimit({ nombre: 'login-cuenta', ventanaMs: 15 * 60 * 1000, max: 10, soloFallos: true, clave: (req) => `${req.ip}|${correoDe(req)}` }),
+    rateLimit({ nombre: 'login-ip', ventanaMs: 15 * 60 * 1000, max: 100, soloFallos: true }),
+    ...rules, validate], handler };

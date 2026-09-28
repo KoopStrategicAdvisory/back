@@ -14,7 +14,12 @@ jest.mock('../../src/repositories', () => ({
     createEtapa:     jest.fn(),
     updateEtapa:     jest.fn(),
     softDeleteEtapa: jest.fn(),
+    findEtapaById:   jest.fn(),
     generateEtapasFromPlantilla: jest.fn(),
+  },
+  radicadosPublicos: {
+    findById:   jest.fn(),
+    softDelete: jest.fn(),
   },
 }));
 
@@ -33,6 +38,10 @@ const app = makeApp(require('../../src/features/expedientes'));
 
 const EXPEDIENTE = { id: 1, numero_de_expediente: 'EXP-001', active: true };
 const ETAPA      = { id: 10, id_expediente: 1, nombre: 'Demanda', active: true };
+
+beforeEach(() => {
+  repos.expedientes.findEtapaById.mockResolvedValue(ETAPA);
+});
 
 describe('GET /expedientes', () => {
   it('returns 200 with paginated data', async () => {
@@ -211,6 +220,7 @@ describe('POST /expedientes/:id/etapas', () => {
 describe('PUT /expedientes/:id/etapas/:etapaId', () => {
   it('returns 200 when etapa updated', async () => {
     repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
+    repos.expedientes.findEtapaById.mockResolvedValue(ETAPA);
     repos.expedientes.updateEtapa.mockResolvedValue(ETAPA);
 
     const res = await request(app)
@@ -222,6 +232,8 @@ describe('PUT /expedientes/:id/etapas/:etapaId', () => {
   });
 
   it('returns 404 when etapa not found', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
+    repos.expedientes.findEtapaById.mockResolvedValue(null);
     repos.expedientes.updateEtapa.mockResolvedValue(null);
 
     const res = await request(app)
@@ -235,6 +247,7 @@ describe('PUT /expedientes/:id/etapas/:etapaId', () => {
 
 describe('DELETE /expedientes/:id/etapas/:etapaId', () => {
   it('returns 204 on success', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
     repos.expedientes.softDeleteEtapa.mockResolvedValue({ id: 10 });
 
     const res = await request(app)
@@ -242,5 +255,82 @@ describe('DELETE /expedientes/:id/etapas/:etapaId', () => {
       .set('Authorization', adminToken());
 
     expect(res.status).toBe(204);
+  });
+});
+
+// ── Etapas y radicados de un expediente ajeno ────────────────────────────────
+
+describe('Etapas: el id de la etapa tiene que ser del expediente de la URL', () => {
+  const OTRO_EXPEDIENTE = { id: 2, id_usuario: 99, numero_de_expediente: 'EXP-002' };
+  const MI_EXPEDIENTE = { id: 1, id_usuario: 2, numero_de_expediente: 'EXP-001' };
+
+  beforeEach(() => {
+    repos.expedientes.findById.mockImplementation(async (id) => (Number(id) === 1 ? MI_EXPEDIENTE : OTRO_EXPEDIENTE));
+    // La etapa 50 es del expediente 2 (ajeno).
+    repos.expedientes.findEtapaById.mockResolvedValue({ id: 50, id_expediente: 2 });
+  });
+
+  it('borrar la etapa de otro expediente poniendo mi expediente en la URL → 404', async () => {
+    const res = await request(app).delete('/1/etapas/50').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.expedientes.softDeleteEtapa).not.toHaveBeenCalled();
+  });
+
+  it('editar la etapa de otro expediente poniendo mi expediente en la URL → 404', async () => {
+    const res = await request(app).put('/1/etapas/50').set('Authorization', lawyerToken()).send({ observaciones: 'x' });
+    expect(res.status).toBe(404);
+    expect(repos.expedientes.updateEtapa).not.toHaveBeenCalled();
+  });
+
+  it('borrar una etapa poniendo directamente el expediente ajeno → 404', async () => {
+    const res = await request(app).delete('/2/etapas/50').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.expedientes.softDeleteEtapa).not.toHaveBeenCalled();
+  });
+
+  it('borrar un radicado publico de otro expediente → 404', async () => {
+    repos.radicadosPublicos.findById.mockResolvedValue({ id: 70, id_expediente: 2 });
+    const res = await request(app).delete('/1/radicados-publicos/70').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.radicadosPublicos.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('borrar un radicado publico del expediente ajeno directamente → 404', async () => {
+    const res = await request(app).delete('/2/radicados-publicos/70').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.radicadosPublicos.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('borrar un radicado de mi propio expediente sí funciona', async () => {
+    repos.radicadosPublicos.findById.mockResolvedValue({ id: 71, id_expediente: 1 });
+    repos.radicadosPublicos.softDelete.mockResolvedValue({ id: 71 });
+    const res = await request(app).delete('/1/radicados-publicos/71').set('Authorization', lawyerToken());
+    expect(res.status).toBe(204);
+  });
+});
+
+describe('Etapas: el cliente no ve lo interno', () => {
+  it('ve nombre, estado y orden, pero no notas ni fechas de trabajo', async () => {
+    repos.expedientes.findById.mockResolvedValue({ id: 1, id_cliente: 7, id_usuario: 2 });
+    repos.expedientes.findEtapas.mockResolvedValue([{
+      id: 10, id_expediente: 1, orden: 1, nombre_etapa: 'Demanda', nombre_estado_etapa: 'En curso',
+      observaciones: 'estrategia: presionar', fecha_vencimiento: '2026-09-01',
+      id_usuario_responsable: 2, id_iter_plantilla: 4, origen: 'auto',
+    }]);
+
+    const res = await request(app).get('/1/etapas').set('Authorization', clientToken({ id_cliente: 7 }));
+
+    expect(res.status).toBe(200);
+    expect(res.body[0]).toMatchObject({ nombre_etapa: 'Demanda', nombre_estado_etapa: 'En curso', orden: 1 });
+    for (const campo of ['observaciones', 'fecha_vencimiento', 'id_usuario_responsable', 'id_iter_plantilla', 'origen']) {
+      expect(res.body[0]).not.toHaveProperty(campo);
+    }
+  });
+
+  it('el equipo sí ve todo', async () => {
+    repos.expedientes.findById.mockResolvedValue({ id: 1, id_cliente: 7, id_usuario: 2 });
+    repos.expedientes.findEtapas.mockResolvedValue([{ id: 10, observaciones: 'nota interna' }]);
+    const res = await request(app).get('/1/etapas').set('Authorization', adminToken());
+    expect(res.body[0].observaciones).toBe('nota interna');
   });
 });

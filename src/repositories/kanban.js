@@ -259,7 +259,40 @@ async function removePosicion(id, userId) {
   });
 }
 
+// ── Control de acceso ─────────────────────────────────────────────────────
+
+// Puede ver/mover tarjetas de un tablero: su propietario, cualquiera si es
+// publico, o quien fue invitado.
+async function tieneAccesoTablero(idTablero, idUsuario) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT 1
+    FROM tablero_kanban tk
+    LEFT JOIN tablero_kanban_usuario tku ON tku.id_tablero = tk.id AND tku.id_usuario = $2
+    WHERE tk.id = $1 AND tk.active
+      AND (tk.id_usuario_propietario = $2 OR tk.es_publico = TRUE OR tku.id_usuario IS NOT NULL)
+  `, [idTablero, idUsuario]);
+  return rows.length > 0;
+}
+
+async function findTableroIdDePosicion(idPosicion) {
+  const db = await getDb();
+  const { rows } = await db.query(`SELECT id_tablero FROM tarea_kanban_position WHERE id = $1`, [idPosicion]);
+  return rows[0]?.id_tablero ?? null;
+}
+
+async function findTableroIdDeEstadoColumna(idEstadoColumna) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT c.id_tablero
+    FROM columna_kanban_estado cke JOIN columna_kanban c ON c.id = cke.id_columna
+    WHERE cke.id = $1
+  `, [idEstadoColumna]);
+  return rows[0]?.id_tablero ?? null;
+}
+
 module.exports = {
+  tieneAccesoTablero, findTableroIdDePosicion, findTableroIdDeEstadoColumna,
   findTableros, findTableroById, createTablero, updateTablero, softDeleteTablero,
   addUsuarioTablero, removeUsuarioTablero, findUsuariosTablero,
   findColumnas, findColumnaById, createColumna, updateColumna, softDeleteColumna,

@@ -1,4 +1,5 @@
 'use strict';
+const { conAcceso, deColumna } = require('../_acceso');
 const { authenticate } = require('../../../middleware/auth');
 const { kanban } = require('../../../repositories');
 
@@ -8,4 +9,4 @@ async function handler(req, res, next) {
     res.json(rows);
   } catch (err) { next(err); }
 }
-module.exports = { method: 'GET', path: '/:id/posiciones', middleware: [authenticate], handler };
+module.exports = { method: 'GET', path: '/:id/posiciones', middleware: [authenticate, conAcceso(deColumna)], handler };

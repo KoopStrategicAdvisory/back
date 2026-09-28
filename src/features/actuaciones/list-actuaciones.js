@@ -11,6 +11,8 @@ async function handler(req, res, next) {
       id_expediente_etapa: id_expediente_etapa ? Number(id_expediente_etapa) : undefined,
       active: active !== 'false',
       limit: Number(limit), offset: Number(offset),
+      // El cliente solo ve el avance que el equipo decidio compartirle.
+      solo_visibles_cliente: isClientOnly(req),
     };
     if (!filters.id_expediente && !isClientOnly(req) && !puedeVerTodosLosExpedientes(req)) {
       filters.id_expediente_in = await expedientes.findIdsByUsuario(Number(req.user.sub));

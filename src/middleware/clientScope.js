@@ -28,6 +28,21 @@ function tieneRolDeEquipo(roles) {
   return nombres.some((r) => STAFF_ROLES.has(r));
 }
 
+// Quien tiene al menos un rol de equipo. A diferencia de !isClientOnly, un
+// usuario SIN ningun rol (p.ej. un registro que aun no fue activado) no cuenta:
+// las pantallas internas (tareas, finanzas, Kanban...) son solo para el equipo.
+function esStaff(req) {
+  const roles = Array.isArray(req.user?.roles) ? req.user.roles.map((r) => String(r).toLowerCase()) : [];
+  return roles.some((r) => STAFF_ROLES.has(r));
+}
+
+// Middleware: corta con 403 a cualquiera que no sea del equipo (clientes y
+// cuentas sin rol). Se usa en todo lo que es trabajo interno de la firma.
+function requireStaff(req, res, next) {
+  if (!esStaff(req)) return res.status(403).json({ message: 'No autorizado.' });
+  next();
+}
+
 function clienteIdOf(req) {
   const id = req.user?.id_cliente;
   return id != null ? Number(id) : null;
@@ -134,6 +149,8 @@ function assertOwnExpediente(req, res, idUsuarioResponsable) {
 
 module.exports = {
   isClientOnly,
+  esStaff,
+  requireStaff,
   tieneRolDeEquipo,
   clienteIdOf,
   puedeVerTodosLosExpedientes,

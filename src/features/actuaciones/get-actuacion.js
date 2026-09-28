@@ -11,6 +11,7 @@ async function handler(req, res, next) {
     if (isClientOnly(req)) {
       const exp = await expedientes.findById(row.id_expediente);
       if (!assertOwnCliente(req, res, exp?.id_cliente)) return;
+      if (!row.visible_cliente) return res.status(404).json({ message: 'No encontrado.' });
     } else {
       const exp = await expedientes.findById(row.id_expediente);
       if (!assertOwnExpediente(req, res, exp?.id_usuario)) return;

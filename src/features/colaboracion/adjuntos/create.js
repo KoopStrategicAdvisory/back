@@ -1,9 +1,9 @@
 'use strict';
 const { body } = require('express-validator');
 const { authenticate } = require('../../../middleware/auth');
-const { isClientOnly, assertOwnCliente } = require('../../../middleware/clientScope');
 const validate = require('../../../middleware/validate');
-const { colaboracion, tareas, expedientes } = require('../../../repositories');
+const { colaboracion } = require('../../../repositories');
+const { permitirEntidad } = require('../_acceso');
 
 const rules = [
   body('tipo_entidad').notEmpty().withMessage('tipo_entidad requerido.'),
@@ -12,11 +12,7 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
-    if (req.body.tipo_entidad === 'tarea' && isClientOnly(req)) {
-      const tarea = req.body.id_tarea ? await tareas.findById(Number(req.body.id_tarea)) : null;
-      const exp = tarea ? await expedientes.findById(tarea.id_expediente) : null;
-      if (!assertOwnCliente(req, res, exp?.id_cliente)) return;
-    }
+    if (!(await permitirEntidad(req, res, req.body))) return;
     const row = await colaboracion.createAdjunto(req.body, req.user.sub);
     res.status(201).json(row);
   } catch (err) { next(err); }

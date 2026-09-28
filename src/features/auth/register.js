@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const bcrypt   = require('bcrypt');
 const crypto   = require('crypto');
 const validate = require('../../middleware/validate');
+const { rateLimit, correoDe } = require('../../middleware/rate-limit');
 const { users, clientes, catalogos } = require('../../repositories');
 const { sendVerificationEmail } = require('../../services/email');
 
@@ -186,4 +187,6 @@ async function handler(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { method: 'POST', path: '/register', middleware: [...rules, validate], handler };
+module.exports = { method: 'POST', path: '/register', middleware: [
+    rateLimit({ nombre: 'registro', ventanaMs: 60 * 60 * 1000, max: 10, clave: (req) => `${req.ip}|${correoDe(req)}` }),
+    ...rules, validate], handler };

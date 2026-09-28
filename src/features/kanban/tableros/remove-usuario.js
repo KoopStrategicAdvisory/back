@@ -1,4 +1,5 @@
 'use strict';
+const { soloPropietario, deTablero } = require('../_acceso');
 const { authenticate } = require('../../../middleware/auth');
 const AppError = require('../../../errors/AppError');
 const { kanban } = require('../../../repositories');
@@ -12,6 +13,6 @@ async function handler(req, res, next) {
 }
 module.exports = {
   method: 'DELETE', path: '/:id/usuarios/:usuarioId',
-  middleware: [authenticate],
+  middleware: [authenticate, soloPropietario(deTablero)],
   handler,
 };

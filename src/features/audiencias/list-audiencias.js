@@ -2,6 +2,7 @@
 const { authenticate } = require('../../middleware/auth');
 const { requireOwnExpedienteQuery, isClientOnly, puedeVerTodosLosExpedientes } = require('../../middleware/clientScope');
 const { audiencias, expedientes } = require('../../repositories');
+const { paraCliente } = require('./_cliente');
 
 async function handler(req, res, next) {
   try {
@@ -17,7 +18,7 @@ async function handler(req, res, next) {
       filters.id_expediente_in = await expedientes.findIdsByUsuario(Number(req.user.sub));
     }
     const rows = await audiencias.findAll(filters);
-    res.json(rows);
+    res.json(isClientOnly(req) ? rows.map(paraCliente) : rows);
   } catch (err) { next(err); }
 }
 

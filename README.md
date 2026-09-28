@@ -26,6 +26,34 @@ flowchart LR
 
 El JWT de acceso lleva `roles` e `id_cliente` (si la cuenta está vinculada a un cliente de la firma). Un middleware de alcance (`scopeExpedientesQuery`) usa ese `id_cliente` para forzar el filtro cuando quien pide es un usuario solo-cliente — no depende de que el frontend mande el filtro correcto.
 
+### Quién ve qué (regla general)
+
+Todo se decide **en el servidor** (`src/middleware/clientScope.js`); esconder un botón en pantalla nunca es la protección. Lo que es de otro responde **404** (no 403), para no revelar que existe.
+
+| Módulo | Cliente del portal | Equipo |
+|---|---|---|
+| Clientes (lista) | 403 | Todo el equipo |
+| Clientes (ficha) | Solo la suya | Todo el equipo |
+| Tareas, checklist, comentarios, adjuntos, Kanban | **403** (son trabajo interno) | Cada abogado, solo lo de sus expedientes |
+| Notificaciones judiciales (términos) | 403 | Cada abogado, solo las de sus expedientes |
+| Finanzas (honorarios, pagos, gastos, resumen) | 403 | Ver: admin, socio, contador y paralegal todo; el resto solo sus expedientes. Escribir: admin, socio, contador y abogado (el abogado solo en sus expedientes) |
+| Actuaciones | Solo las marcadas `visible_cliente` (por defecto **ocultas**) | Todas las de sus expedientes |
+| Audiencias | Las suyas, sin `observaciones` ni `asistentes` | Todas las de sus expedientes |
+| Etapas | Nombre, estado y orden; sin notas, fecha límite ni responsable | Todo |
+| Documentos | Solo los marcados `visibilidad_cliente` | Todos los de sus expedientes |
+| Agenda | Sus audiencias y anuncios; **sin tareas** | La de sus expedientes |
+
+"Equipo" = quien tiene algún rol de staff (`esStaff`). Una cuenta **sin ningún rol** (registro sin activar) tampoco entra a lo interno. Ven todos los expedientes: `admin`, `super_admin`, `socio` y `paralegal` (`VE_TODO_EXPEDIENTES_ROLES`); el resto solo los suyos.
+
+**Kanban:** ver y mover tarjetas de un tablero exige ser su propietario, que sea público o haber sido invitado. Cambiar su estructura (renombrar, eliminar, columnas, invitar) solo lo hace el propietario (o un admin).
+
+**Comentarios y adjuntos:** solo quien los escribió (o un admin) puede editarlos o borrarlos.
+
+### Quién puede llamar a la API (CORS) y límite de intentos
+
+- **CORS** (`src/middleware/cors-origins.js`): solo se acepta la página de la propia firma (`FRONTEND_URL`, más `CORS_ORIGINS` separadas por coma). Fuera de producción también `localhost`. Una petición que **cambia** algo (POST/PUT/DELETE) desde otro origen ni se ejecuta (403). **En producción hay que definir `FRONTEND_URL` con la dirección real del front**, o el front dejará de poder llamar a la API.
+- **Límite de intentos** (`src/middleware/rate-limit.js`, en memoria): login (10 fallos por cuenta y conexión cada 15 min, 100 por conexión), recuperar contraseña (5 por hora por correo) y registro (10 por hora por correo). Detrás de un proxy (Heroku) hay que definir `TRUST_PROXY=1` para que use la IP real. Se desactiva en pruebas (`NODE_ENV=test`, `RATE_LIMIT_DISABLED=1`).
+
 ---
 
 ## Flujo 1 — Registro y auto-vinculación de cliente

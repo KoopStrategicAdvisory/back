@@ -2,6 +2,7 @@
 const { body } = require('express-validator');
 const crypto   = require('crypto');
 const validate = require('../../middleware/validate');
+const { rateLimit, correoDe } = require('../../middleware/rate-limit');
 const { users } = require('../../repositories');
 const { sendPasswordResetEmail } = require('../../services/email');
 
@@ -30,4 +31,7 @@ async function handler(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { method: 'POST', path: '/forgot-password', middleware: [...rules, validate], handler };
+module.exports = { method: 'POST', path: '/forgot-password', middleware: [
+    // Evita llenar de correos de recuperacion la bandeja de una persona.
+    rateLimit({ nombre: 'olvide-clave', ventanaMs: 60 * 60 * 1000, max: 5, clave: (req) => `${req.ip}|${correoDe(req)}` }),
+    ...rules, validate], handler };

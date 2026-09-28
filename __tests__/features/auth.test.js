@@ -456,3 +456,47 @@ describe('GET /verify-email', () => {
     expect(res.status).toBe(400);
   });
 });
+
+// ─── Límite de intentos en el login ────────────────────────────────────────
+
+describe('POST /login: límite de intentos fallidos', () => {
+  const guardado = process.env.NODE_ENV;
+  const { reiniciarLimites } = require('../../src/middleware/rate-limit');
+  beforeEach(() => { process.env.NODE_ENV = 'development'; reiniciarLimites(); });
+  afterEach(() => { process.env.NODE_ENV = guardado; reiniciarLimites(); });
+
+  it('tras 10 claves erróneas seguidas a la misma cuenta responde 429, aunque la clave ahora sea buena', async () => {
+    const hash = await bcrypt.hash('secret123', 1);
+    repos.users.findByEmail.mockResolvedValue({
+      id: 1, email: 'ana@test.com', nombre: 'Ana', password_hash: hash, active: true, failed_login_attempts: 0, roles: [],
+    });
+    repos.users.incrementFailedAttempts.mockResolvedValue({ failed_login_attempts: 1 });
+
+    for (let i = 0; i < 10; i += 1) {
+      const r = await request(app).post('/login').send({ email: 'ana@test.com', password: 'mala-clave' });
+      expect(r.status).toBe(401);
+    }
+    const bloqueado = await request(app).post('/login').send({ email: 'ana@test.com', password: 'secret123' });
+    expect(bloqueado.status).toBe(429);
+    expect(bloqueado.headers['retry-after']).toBeDefined();
+  });
+
+  it('otra cuenta desde la misma conexión no queda bloqueada', async () => {
+    const hash = await bcrypt.hash('secret123', 1);
+    repos.users.findByEmail.mockImplementation(async (email) => ({
+      id: 1, email, nombre: 'X', password_hash: hash, active: true, failed_login_attempts: 0, roles: [],
+    }));
+    repos.users.incrementFailedAttempts.mockResolvedValue({ failed_login_attempts: 1 });
+    for (let i = 0; i < 10; i += 1) await request(app).post('/login').send({ email: 'ana@test.com', password: 'mala' });
+    expect((await request(app).post('/login').send({ email: 'ana@test.com', password: 'secret123' })).status).toBe(429);
+    expect((await request(app).post('/login').send({ email: 'luis@test.com', password: 'mala' })).status).toBe(401);
+  });
+
+  it('recuperar contraseña: máximo 5 correos por hora a una misma dirección', async () => {
+    repos.users.findByEmail.mockResolvedValue(null);
+    for (let i = 0; i < 5; i += 1) {
+      expect((await request(app).post('/forgot-password').send({ email: 'ana@test.com' })).status).toBe(200);
+    }
+    expect((await request(app).post('/forgot-password').send({ email: 'ana@test.com' })).status).toBe(429);
+  });
+});

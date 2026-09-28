@@ -19,6 +19,7 @@ if (!/^koop_e2e[a-z0-9_]*$/.test(DB)) {
 process.env.PGDATABASE = DB;
 process.env.PORT = process.env.E2E_BACKEND_PORT || '4100';
 process.env.NODE_ENV = 'development';
+process.env.RATE_LIMIT_DISABLED = '1'; // las pruebas inician sesion cientos de veces desde la misma conexion
 process.env.S3_BUCKET_NAME = '';
 process.env.AWS_ACCESS_KEY_ID = '';
 process.env.AWS_SECRET_ACCESS_KEY = '';

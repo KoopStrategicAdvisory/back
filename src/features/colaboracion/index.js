@@ -1,6 +1,12 @@
 'use strict';
 const express = require('express');
 const router  = express.Router();
+const { authenticate } = require('../../middleware/auth');
+const { requireStaff } = require('../../middleware/clientScope');
+
+// Comentarios, adjuntos, etiquetas y dependencias cuelgan de las tareas: son
+// internos, solo del equipo.
+router.use(authenticate, requireStaff);
 
 function mountSlices(subRouter, slices) {
   for (const { method, path, middleware, handler } of slices)

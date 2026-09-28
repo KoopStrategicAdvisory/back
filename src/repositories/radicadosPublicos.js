@@ -27,6 +27,12 @@ async function create(idExpediente, data, userId) {
   });
 }
 
+async function findById(id) {
+  const db = await getDb();
+  const { rows } = await db.query(`SELECT * FROM expediente_radicado_publico WHERE id = $1`, [id]);
+  return rows[0] ?? null;
+}
+
 async function softDelete(id, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(
@@ -119,4 +125,4 @@ async function actualizarSeguimientoRama(id, { id_proceso_rama, ultima_fecha_act
   return rows[0] ?? null;
 }
 
-module.exports = { findByExpediente, create, softDelete, findAllActivos, findActivosPorOrganismo, actualizarSeguimientoRama };
+module.exports = { findByExpediente, findById, create, softDelete, findAllActivos, findActivosPorOrganismo, actualizarSeguimientoRama };

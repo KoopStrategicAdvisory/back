@@ -3,11 +3,12 @@ const { getDb, withUser } = require('../db/client');
 
 // ── Honorarios ────────────────────────────────────────────────────────────
 
-async function findHonorarios({ id_expediente, active = true, limit = 50, offset = 0 } = {}) {
+async function findHonorarios({ id_expediente, id_expediente_in, active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
   const conds = ['h.active = $1'];
   if (id_expediente) { vals.push(id_expediente); conds.push(`h.id_expediente = $${vals.length}`); }
+  if (id_expediente_in) { vals.push(id_expediente_in); conds.push(`h.id_expediente = ANY($${vals.length}::bigint[])`); }
   const { rows } = await db.query(`
     SELECT h.*, u.nombre AS nombre_usuario
     FROM honorarios h
@@ -82,11 +83,12 @@ async function softDeleteHonorario(id, userId) {
 
 // ── Pagos ─────────────────────────────────────────────────────────────────
 
-async function findPagos({ id_expediente, id_honorario, active = true, limit = 50, offset = 0 } = {}) {
+async function findPagos({ id_expediente, id_expediente_in, id_honorario, active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
   const conds = ['p.active = $1'];
   if (id_expediente) { vals.push(id_expediente); conds.push(`p.id_expediente = $${vals.length}`); }
+  if (id_expediente_in) { vals.push(id_expediente_in); conds.push(`p.id_expediente = ANY($${vals.length}::bigint[])`); }
   if (id_honorario)  { vals.push(id_honorario);  conds.push(`p.id_honorario = $${vals.length}`); }
   const { rows } = await db.query(`
     SELECT p.*, u.nombre AS nombre_usuario
@@ -148,11 +150,12 @@ async function updatePago(id, data, userId) {
 
 // ── Gastos ────────────────────────────────────────────────────────────────
 
-async function findGastos({ id_expediente, active = true, limit = 50, offset = 0 } = {}) {
+async function findGastos({ id_expediente, id_expediente_in, active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
   const conds = ['g.active = $1'];
   if (id_expediente) { vals.push(id_expediente); conds.push(`g.id_expediente = $${vals.length}`); }
+  if (id_expediente_in) { vals.push(id_expediente_in); conds.push(`g.id_expediente = ANY($${vals.length}::bigint[])`); }
   const { rows } = await db.query(`
     SELECT g.*, u.nombre AS nombre_usuario
     FROM gastos_proceso g
@@ -219,18 +222,23 @@ async function softDeleteGasto(id, userId) {
   });
 }
 
-// Resumen financiero de un expediente
+// Resumen financiero de un expediente. Cada total sale de su propia
+// subconsulta: cruzar honorarios x pagos x gastos en un solo JOIN repetia cada
+// monto tantas veces como filas tuvieran las otras tablas (2 honorarios y 3
+// pagos contaban lo pactado 3 veces). Los pagos rechazados, anulados o
+// pendientes no cuentan como dinero recibido.
 async function getResumen(id_expediente) {
   const db = await getDb();
   const { rows } = await db.query(`
     SELECT
-      COALESCE(SUM(h.monto_total_pactado) FILTER (WHERE h.active), 0) AS total_honorarios,
-      COALESCE(SUM(p.monto)               FILTER (WHERE p.active), 0) AS total_pagado,
-      COALESCE(SUM(g.monto)               FILTER (WHERE g.active), 0) AS total_gastos
+      (SELECT COALESCE(SUM(h.monto_total_pactado), 0) FROM honorarios h
+        WHERE h.id_expediente = e.id AND h.active) AS total_honorarios,
+      (SELECT COALESCE(SUM(p.monto), 0) FROM pagos p
+        WHERE p.id_expediente = e.id AND p.active
+          AND COALESCE(p.estado, '') NOT IN ('rechazado', 'anulado', 'pendiente')) AS total_pagado,
+      (SELECT COALESCE(SUM(g.monto), 0) FROM gastos_proceso g
+        WHERE g.id_expediente = e.id AND g.active) AS total_gastos
     FROM expediente e
-    LEFT JOIN honorarios h ON h.id_expediente = e.id
-    LEFT JOIN pagos p      ON p.id_expediente = e.id
-    LEFT JOIN gastos_proceso g ON g.id_expediente = e.id
     WHERE e.id = $1
   `, [id_expediente]);
   return rows[0];

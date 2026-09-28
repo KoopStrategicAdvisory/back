@@ -1,8 +1,8 @@
 'use strict';
 const { body } = require('express-validator');
-const { authenticate, requireRoles } = require('../../../middleware/auth');
 const validate = require('../../../middleware/validate');
 const { financiero } = require('../../../repositories');
+const { conEscritura, permitirExpediente } = require('../_acceso');
 
 const rules = [
   body('id_expediente').isInt({ min: 1 }).withMessage('id_expediente requerido.'),
@@ -12,12 +12,13 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
+    if (!(await permitirExpediente(req, res, req.body.id_expediente))) return;
     const row = await financiero.createGasto(req.body, req.user.sub);
     res.status(201).json(row);
   } catch (err) { next(err); }
 }
 module.exports = {
   method: 'POST', path: '/',
-  middleware: [authenticate, requireRoles('admin', 'lawyer'), ...rules, validate],
+  middleware: [...conEscritura, ...rules, validate],
   handler,
 };

@@ -3,7 +3,7 @@
 process.env.ACCESS_TOKEN_SECRET = 'test-access-secret';
 
 jest.mock('../../src/repositories', () => ({
-  expedientes: { findById: jest.fn() },
+  expedientes: { findById: jest.fn(), findIdsByUsuario: jest.fn() },
   audiencias: {
     findAll:       jest.fn(),
     findById:      jest.fn(),
@@ -15,7 +15,7 @@ jest.mock('../../src/repositories', () => ({
 }));
 
 const request = require('supertest');
-const { makeApp, adminToken, lawyerToken } = require('../helpers');
+const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
 const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/audiencias'));
@@ -154,5 +154,57 @@ describe('DELETE /audiencias/:id', () => {
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());
     expect(res.status).toBe(204);
+  });
+});
+
+describe('Audiencias: privacidad', () => {
+  const miToken = () => clientToken({ id_cliente: 7 });
+  const CON_NOTAS = { ...AUDIENCIA, observaciones: 'estrategia interna', asistentes: 'Dr. X', tipo_audiencia: 'Inicial' };
+
+  it('las próximas: un cliente no las ve → 403', async () => {
+    const res = await request(app).get('/proximas').set('Authorization', miToken());
+    expect(res.status).toBe(403);
+    expect(repos.audiencias.findProximas).not.toHaveBeenCalled();
+  });
+
+  it('las próximas: un abogado solo recibe las de sus expedientes', async () => {
+    repos.audiencias.findProximas.mockResolvedValue([
+      { id: 1, id_expediente: 7 }, { id: 2, id_expediente: 8 },
+    ]);
+    repos.expedientes.findIdsByUsuario.mockResolvedValue([7]);
+    const res = await request(app).get('/proximas').set('Authorization', lawyerToken());
+    expect(res.status).toBe(200);
+    expect(res.body.map((a) => a.id)).toEqual([1]);
+  });
+
+  it('las próximas: el admin las ve todas', async () => {
+    repos.audiencias.findProximas.mockResolvedValue([{ id: 1, id_expediente: 7 }, { id: 2, id_expediente: 8 }]);
+    const res = await request(app).get('/proximas').set('Authorization', adminToken());
+    expect(res.body).toHaveLength(2);
+  });
+
+  it('el cliente ve su audiencia sin las notas internas (lista)', async () => {
+    repos.expedientes.findById.mockResolvedValue({ id: 7, id_usuario: 2, id_cliente: 7 });
+    repos.audiencias.findAll.mockResolvedValue([CON_NOTAS]);
+    const res = await request(app).get('/?id_expediente=7').set('Authorization', miToken());
+    expect(res.status).toBe(200);
+    expect(res.body[0].tipo_audiencia).toBe('Inicial');
+    expect(res.body[0]).not.toHaveProperty('observaciones');
+    expect(res.body[0]).not.toHaveProperty('asistentes');
+  });
+
+  it('el cliente ve su audiencia sin las notas internas (detalle)', async () => {
+    repos.expedientes.findById.mockResolvedValue({ id: 7, id_usuario: 2, id_cliente: 7 });
+    repos.audiencias.findById.mockResolvedValue(CON_NOTAS);
+    const res = await request(app).get('/1').set('Authorization', miToken());
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('observaciones');
+  });
+
+  it('el equipo sí ve las notas', async () => {
+    repos.expedientes.findById.mockResolvedValue({ id: 7, id_usuario: 2, id_cliente: 7 });
+    repos.audiencias.findById.mockResolvedValue(CON_NOTAS);
+    const res = await request(app).get('/1').set('Authorization', lawyerToken());
+    expect(res.body.observaciones).toBe('estrategia interna');
   });
 });

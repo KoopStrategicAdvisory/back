@@ -1,6 +1,11 @@
 'use strict';
 const express = require('express');
 const router  = express.Router();
+const { authenticate } = require('../../middleware/auth');
+const { requireStaff } = require('../../middleware/clientScope');
+
+// El Kanban es un tablero de trabajo del equipo.
+router.use(authenticate, requireStaff);
 
 function mountSlices(subRouter, slices) {
   for (const { method, path, middleware, handler } of slices)

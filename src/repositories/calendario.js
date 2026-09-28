@@ -119,7 +119,7 @@ async function softDeleteEvento(id, userId) {
 // Agenda combinada: tareas (por fecha_limite), audiencias (por fecha_programada)
 // y eventos de calendario, en un solo array plano con `tipo` para que el
 // frontend pueda pintarlos todos en el mismo calendario sin pedir 3 cosas.
-async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente, id_cliente } = {}) {
+async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente, id_cliente, id_expediente_in: idExpedienteStaff } = {}) {
   let idExpedienteIn;
   if (id_cliente) {
     const db = await getDb();
@@ -131,20 +131,27 @@ async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente,
     }
   }
 
-  const filtroExpediente = id_cliente ? { id_expediente_in: idExpedienteIn } : { id_expediente };
+  // Cliente: solo los expedientes suyos. Staff que no ve todos: solo los suyos.
+  const filtroExpediente = id_cliente
+    ? { id_expediente_in: idExpedienteIn }
+    : { id_expediente, ...(idExpedienteStaff ? { id_expediente_in: idExpedienteStaff } : {}) };
   const filtroUsuarioTarea = id_cliente ? {} : { id_usuario_asignado: id_usuario };
   const filtroUsuarioAudiencia = id_cliente ? {} : { id_usuario_responsable: id_usuario };
 
+  // Las tareas son trabajo interno: el cliente no las ve en su agenda.
   const [tareasRows, audienciasRows, eventosRows] = await Promise.all([
-    tareas.findAll({ ...filtroExpediente, ...filtroUsuarioTarea, fecha_desde, fecha_hasta, limit: 500 }),
+    id_cliente ? Promise.resolve([]) : tareas.findAll({ ...filtroExpediente, ...filtroUsuarioTarea, fecha_desde, fecha_hasta, limit: 500 }),
     audiencias.findAll({ ...filtroExpediente, ...filtroUsuarioAudiencia, fecha_desde, fecha_hasta, limit: 500 }),
     findEventos({ fecha_desde, fecha_hasta, id_expediente, id_usuario_responsable: id_usuario, id_cliente }),
   ]);
 
+  const eventosVisibles = idExpedienteStaff
+    ? eventosRows.filter((ev) => !ev.id_expediente || idExpedienteStaff.map(Number).includes(Number(ev.id_expediente)))
+    : eventosRows;
   const agenda = [
     ...tareasRows.map(mapTarea),
-    ...audienciasRows.map(mapAudiencia),
-    ...eventosRows.map(mapEvento),
+    ...audienciasRows.map((a) => mapAudiencia(a, { paraCliente: Boolean(id_cliente) })),
+    ...eventosVisibles.map(mapEvento),
   ];
   agenda.sort((a, b) => ordKey(a) - ordKey(b));
   return agenda;
@@ -159,7 +166,14 @@ function mapTarea(t) {
   };
 }
 
-function mapAudiencia(a) {
+// Notas internas de la audiencia que el cliente no debe ver.
+const CAMPOS_INTERNOS_AUDIENCIA = ['observaciones', 'asistentes'];
+
+function mapAudiencia(a, { paraCliente = false } = {}) {
+  if (paraCliente) {
+    a = { ...a };
+    for (const campo of CAMPOS_INTERNOS_AUDIENCIA) delete a[campo];
+  }
   return {
     tipo: 'audiencia', id: a.id, fecha: a.fecha_programada, titulo: a.tipo_audiencia,
     id_expediente: a.id_expediente,

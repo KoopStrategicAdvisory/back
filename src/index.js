@@ -55,7 +55,30 @@ app.get('/api/docs', (req, res) => {
 </html>`);
 });
 
-app.use(cors({ origin: true, credentials: true }));
+// Detras del proxy del hosting (Heroku, etc.) hay que confiar en el para saber
+// la IP real de quien llama (la usa el limitador de intentos). Se activa con
+// TRUST_PROXY=1; sin proxy delante NO debe activarse (se podria falsear la IP).
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+
+// CORS: solo las paginas de la propia firma pueden llamar a la API con la
+// sesion. Antes se reflejaba CUALQUIER origen con cookies, y una pagina ajena
+// que visitara alguien con sesion abierta podia pedir /auth/refresh y leer el
+// token de acceso de la respuesta.
+const { origenPermitido } = require('./middleware/cors-origins');
+app.use(cors({
+  origin: (origin, cb) => cb(null, origenPermitido(origin)),
+  credentials: true,
+}));
+// Y una peticion que CAMBIA algo (POST/PUT/DELETE) desde un origen no permitido
+// ni se ejecuta: el navegador la manda igual aunque no pueda leer la respuesta.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const esLectura = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  if (!esLectura && origin && !origenPermitido(origin, req.headers.host)) {
+    return res.status(403).json({ message: 'Origen no permitido.' });
+  }
+  next();
+});
 app.use(express.json());
 app.use(cookieParser());
 

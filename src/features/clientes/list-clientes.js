@@ -1,5 +1,6 @@
 'use strict';
 const { authenticate } = require('../../middleware/auth');
+const { requireStaff } = require('../../middleware/clientScope');
 const { clientes } = require('../../repositories');
 
 async function handler(req, res, next) {
@@ -13,4 +14,6 @@ async function handler(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { method: 'GET', path: '/', middleware: [authenticate], handler };
+// La lista completa de clientes es del equipo: un cliente del portal no debe
+// poder ver nombre, documento, correo y telefono de los demas.
+module.exports = { method: 'GET', path: '/', middleware: [authenticate, requireStaff], handler };

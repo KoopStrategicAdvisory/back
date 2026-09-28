@@ -1,4 +1,5 @@
 'use strict';
+const { soloPropietario, deColumna } = require('../_acceso');
 const { authenticate } = require('../../../middleware/auth');
 const AppError = require('../../../errors/AppError');
 const { kanban } = require('../../../repositories');
@@ -10,4 +11,4 @@ async function handler(req, res, next) {
     res.json(row);
   } catch (err) { next(err); }
 }
-module.exports = { method: 'PUT', path: '/:id', middleware: [authenticate], handler };
+module.exports = { method: 'PUT', path: '/:id', middleware: [authenticate, soloPropietario(deColumna)], handler };

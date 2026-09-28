@@ -3,6 +3,7 @@ const { authenticate } = require('../../middleware/auth');
 const { isClientOnly, assertOwnCliente, assertOwnExpediente } = require('../../middleware/clientScope');
 const AppError = require('../../errors/AppError');
 const { audiencias, expedientes } = require('../../repositories');
+const { paraCliente } = require('./_cliente');
 
 async function handler(req, res, next) {
   try {
@@ -15,7 +16,7 @@ async function handler(req, res, next) {
       const exp = await expedientes.findById(row.id_expediente);
       if (!assertOwnExpediente(req, res, exp?.id_usuario)) return;
     }
-    res.json(row);
+    res.json(isClientOnly(req) ? paraCliente(row) : row);
   } catch (err) { next(err); }
 }
 

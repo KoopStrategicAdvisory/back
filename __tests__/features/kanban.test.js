@@ -20,11 +20,17 @@ jest.mock('../../src/repositories', () => ({
     findPosicionesByColumna: jest.fn(),
     upsertPosicion:         jest.fn(),
     removePosicion:         jest.fn(),
+    findColumnaById:        jest.fn(),
+    tieneAccesoTablero:     jest.fn(),
+    findTableroIdDePosicion: jest.fn(),
+    findTableroIdDeEstadoColumna: jest.fn(),
   },
+  tareas:      { findById: jest.fn() },
+  expedientes: { findById: jest.fn() },
 }));
 
 const request = require('supertest');
-const { makeApp, adminToken, lawyerToken } = require('../helpers');
+const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
 const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/kanban'));
@@ -32,6 +38,16 @@ const app = makeApp(require('../../src/features/kanban'));
 const TABLERO = { id: 1, nombre: 'Sprint 1', id_creador: 1 };
 const COLUMNA = { id: 10, nombre: 'En progreso', id_tablero: 1, orden: 1 };
 const POSICION = { id: 100, id_tablero: 1, id_columna: 10, tipo_entidad: 'tarea', id_entidad: 5 };
+
+// Tablero 1: propietario = usuario 1 (admin de las pruebas). El abogado de las
+// pruebas es el usuario 2: puede VER (publico/invitado) pero no modificar.
+beforeEach(() => {
+  repos.kanban.findTableroById.mockResolvedValue({ ...TABLERO, id_usuario_propietario: 1 });
+  repos.kanban.findColumnaById.mockResolvedValue(COLUMNA);
+  repos.kanban.tieneAccesoTablero.mockResolvedValue(true);
+  repos.kanban.findTableroIdDePosicion.mockResolvedValue(1);
+  repos.kanban.findTableroIdDeEstadoColumna.mockResolvedValue(1);
+});
 
 // ── Tableros ──────────────────────────────────────────────────────────────────
 
@@ -267,5 +283,110 @@ describe('DELETE /kanban/posiciones/:id', () => {
 
     const res = await request(app).delete('/posiciones/100').set('Authorization', adminToken());
     expect(res.status).toBe(204);
+  });
+});
+
+// ── Quien puede tocar que ─────────────────────────────────────────────────────
+
+describe('Kanban: un cliente del portal no entra', () => {
+  it.each([['get', '/tableros'], ['get', '/tableros/1'], ['delete', '/tableros/1'], ['put', '/tableros/1']])(
+    '%s %s → 403', async (metodo, ruta) => {
+      const res = await request(app)[metodo](ruta).set('Authorization', clientToken({ id_cliente: 7 }));
+      expect(res.status).toBe(403);
+      expect(repos.kanban.softDeleteTablero).not.toHaveBeenCalled();
+      expect(repos.kanban.updateTablero).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('Kanban: solo el propietario cambia la estructura del tablero', () => {
+  const abogadoNoDueno = () => lawyerToken(); // sub '2'; el dueno es el 1
+
+  it('otro abogado con acceso NO puede eliminar el tablero → 403', async () => {
+    const res = await request(app).delete('/tableros/1').set('Authorization', abogadoNoDueno());
+    expect(res.status).toBe(403);
+    expect(repos.kanban.softDeleteTablero).not.toHaveBeenCalled();
+  });
+
+  it('otro abogado con acceso NO puede renombrarlo → 403', async () => {
+    const res = await request(app).put('/tableros/1').set('Authorization', abogadoNoDueno()).send({ nombre: 'x' });
+    expect(res.status).toBe(403);
+    expect(repos.kanban.updateTablero).not.toHaveBeenCalled();
+  });
+
+  it('un abogado SIN acceso ni lo ve: 404', async () => {
+    repos.kanban.tieneAccesoTablero.mockResolvedValue(false);
+    const res = await request(app).delete('/tableros/1').set('Authorization', abogadoNoDueno());
+    expect(res.status).toBe(404);
+    expect(repos.kanban.softDeleteTablero).not.toHaveBeenCalled();
+  });
+
+  it('el propietario sí puede eliminarlo', async () => {
+    repos.kanban.findTableroById.mockResolvedValue({ ...TABLERO, id_usuario_propietario: 2 });
+    repos.kanban.softDeleteTablero.mockResolvedValue({ id: 1 });
+    const res = await request(app).delete('/tableros/1').set('Authorization', abogadoNoDueno());
+    expect(res.status).toBe(204);
+  });
+
+  it('no propietario: no puede borrar ni editar una columna, ni invitar gente', async () => {
+    const t = abogadoNoDueno();
+    expect((await request(app).delete('/columnas/10').set('Authorization', t)).status).toBe(403);
+    expect((await request(app).put('/columnas/10').set('Authorization', t).send({ nombre: 'x' })).status).toBe(403);
+    expect((await request(app).post('/tableros/1/usuarios').set('Authorization', t).send({ id_usuario: 5 })).status).toBe(403);
+    expect((await request(app).delete('/tableros/1/usuarios/5').set('Authorization', t)).status).toBe(403);
+    expect((await request(app).post('/tableros/1/columnas').set('Authorization', t).send({ nombre: 'x', orden: 9 })).status).toBe(403);
+    expect(repos.kanban.softDeleteColumna).not.toHaveBeenCalled();
+    expect(repos.kanban.updateColumna).not.toHaveBeenCalled();
+    expect(repos.kanban.addUsuarioTablero).not.toHaveBeenCalled();
+    expect(repos.kanban.createColumna).not.toHaveBeenCalled();
+  });
+
+  it('una columna inexistente → 404', async () => {
+    repos.kanban.findColumnaById.mockResolvedValue(null);
+    const res = await request(app).delete('/columnas/999').set('Authorization', abogadoNoDueno());
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('Kanban: mover tarjetas exige acceso al tablero', () => {
+  it('un abogado con acceso mueve tarjetas de su tarea', async () => {
+    repos.kanban.upsertPosicion.mockResolvedValue(POSICION);
+    repos.tareas.findById.mockResolvedValue({ id: 5, id_expediente: 3 });
+    repos.expedientes.findById.mockResolvedValue({ id: 3, id_usuario: 2 });
+    const res = await request(app).post('/posiciones').set('Authorization', lawyerToken())
+      .send({ id_tablero: 1, id_columna: 10, tipo_entidad: 'tarea', id_tarea: 5 });
+    expect(res.status).toBe(200);
+  });
+
+  it('sin acceso al tablero → 404 y no se mueve nada', async () => {
+    repos.kanban.tieneAccesoTablero.mockResolvedValue(false);
+    const res = await request(app).post('/posiciones').set('Authorization', lawyerToken())
+      .send({ id_tablero: 1, id_columna: 10, tipo_entidad: 'tarea' });
+    expect(res.status).toBe(404);
+    expect(repos.kanban.upsertPosicion).not.toHaveBeenCalled();
+  });
+
+  it('una columna que no es del tablero indicado → 404', async () => {
+    repos.kanban.findColumnaById.mockResolvedValue({ ...COLUMNA, id_tablero: 77 });
+    const res = await request(app).post('/posiciones').set('Authorization', lawyerToken())
+      .send({ id_tablero: 1, id_columna: 10, tipo_entidad: 'tarea' });
+    expect(res.status).toBe(404);
+    expect(repos.kanban.upsertPosicion).not.toHaveBeenCalled();
+  });
+
+  it('una tarea de expediente ajeno no se puede colgar del tablero → 404', async () => {
+    repos.tareas.findById.mockResolvedValue({ id: 5, id_expediente: 4 });
+    repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 99 });
+    const res = await request(app).post('/posiciones').set('Authorization', lawyerToken())
+      .send({ id_tablero: 1, id_columna: 10, tipo_entidad: 'tarea', id_tarea: 5 });
+    expect(res.status).toBe(404);
+    expect(repos.kanban.upsertPosicion).not.toHaveBeenCalled();
+  });
+
+  it('quitar una tarjeta de un tablero sin acceso → 404', async () => {
+    repos.kanban.tieneAccesoTablero.mockResolvedValue(false);
+    const res = await request(app).delete('/posiciones/100').set('Authorization', lawyerToken());
+    expect(res.status).toBe(404);
+    expect(repos.kanban.removePosicion).not.toHaveBeenCalled();
   });
 });

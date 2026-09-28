@@ -158,160 +158,73 @@ describe('Abogado responsable de un expediente (no ve/edita los de otro)', () =>
   });
 });
 
-describe('Tareas', () => {
-  test('exige indicar el expediente → 400', async () => {
-    const res = await request(tareasApp).get('/').set('Authorization', miToken());
-    expect(res.status).toBe(400);
+describe('Tareas: son trabajo interno, un cliente del portal no entra', () => {
+  const rutas = [
+    ['get', '/'],
+    ['get', `/?id_expediente=${EXP_MIO.id}`],
+    ['get', `/${TAREA_MIA.id}`],
+    ['get', '/mis-tareas'],
+    ['get', '/proximas-vencer?dias=5'],
+    ['get', `/${TAREA_MIA.id}/checklist`],
+    ['post', `/${TAREA_MIA.id}/checklist`],
+    ['put', `/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`],
+    ['delete', `/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`],
+    ['post', '/'],
+    ['put', `/${TAREA_MIA.id}`],
+    ['delete', `/${TAREA_MIA.id}`],
+  ];
+
+  test.each(rutas)('%s %s → 403 (ni de otro cliente ni las propias)', async (metodo, ruta) => {
+    const res = await request(tareasApp)[metodo](ruta).set('Authorization', miToken()).send({ titulo: 'x' });
+    expect(res.status).toBe(403);
     expect(repos.tareas.findAll).not.toHaveBeenCalled();
+    expect(repos.tareas.findChecklist).not.toHaveBeenCalled();
+    expect(repos.tareas.createChecklistItem).not.toHaveBeenCalled();
+    expect(repos.tareas.findProximasVencer).not.toHaveBeenCalled();
   });
 
-  test('las tareas del expediente de otro cliente → 404 y no se consultan', async () => {
-    const res = await request(tareasApp).get(`/?id_expediente=${EXP_AJENO.id}`).set('Authorization', miToken());
-    expect(res.status).toBe(404);
-    expect(repos.tareas.findAll).not.toHaveBeenCalled();
-  });
-
-  test('las de su propio expediente → 200', async () => {
-    expect((await request(tareasApp).get(`/?id_expediente=${EXP_MIO.id}`).set('Authorization', miToken())).status).toBe(200);
+  test('una cuenta sin ningun rol (registro sin activar) tampoco entra → 403', async () => {
+    const sinRol = lawyerToken({ roles: [] });
+    expect((await request(tareasApp).get('/').set('Authorization', sinRol)).status).toBe(403);
   });
 
   test('el personal puede listar sin indicar expediente', async () => {
     expect((await request(tareasApp).get('/').set('Authorization', adminToken())).status).toBe(200);
   });
 
-  describe('proximas-vencer', () => {
-    test('un cliente sin ficha vinculada → 403 y no se consulta', async () => {
-      const res = await request(tareasApp).get('/proximas-vencer').set('Authorization', clientToken());
-      expect(res.status).toBe(403);
-      expect(repos.tareas.findProximasVencer).not.toHaveBeenCalled();
-    });
-
-    test('un cliente solo ve lo de su propio id_cliente', async () => {
-      const res = await request(tareasApp).get('/proximas-vencer?dias=5').set('Authorization', miToken());
-      expect(res.status).toBe(200);
-      expect(repos.tareas.findProximasVencer).toHaveBeenCalledWith(5, MI_CLIENTE);
-    });
-
-    test('el personal ve todas, sin scope de cliente', async () => {
-      const res = await request(tareasApp).get('/proximas-vencer?dias=5').set('Authorization', adminToken());
-      expect(res.status).toBe(200);
-      expect(repos.tareas.findProximasVencer).toHaveBeenCalledWith(5);
-    });
+  test('el personal ve las proximas a vencer de toda la firma', async () => {
+    const res = await request(tareasApp).get('/proximas-vencer?dias=5').set('Authorization', adminToken());
+    expect(res.status).toBe(200);
+    expect(repos.tareas.findProximasVencer).toHaveBeenCalledWith(5);
   });
 
-  describe('checklist de una tarea', () => {
-    test('GET del checklist de la tarea de otro cliente → 404 y no se consulta', async () => {
-      const res = await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', miToken());
-      expect(res.status).toBe(404);
-      expect(repos.tareas.findChecklist).not.toHaveBeenCalled();
-    });
-
-    test('POST al checklist de la tarea de otro cliente → 404 y no se crea', async () => {
-      const res = await request(tareasApp)
-        .post(`/${TAREA_AJENA.id}/checklist`)
-        .set('Authorization', miToken())
-        .send({ titulo: 'Intento ajeno' });
-      expect(res.status).toBe(404);
-      expect(repos.tareas.createChecklistItem).not.toHaveBeenCalled();
-    });
-
-    test('PUT a un item de checklist de otro cliente → 404 y no se actualiza', async () => {
-      const res = await request(tareasApp)
-        .put(`/${TAREA_AJENA.id}/checklist/${CHECKLIST_AJENO.id}`)
-        .set('Authorization', miToken())
-        .send({ completado: true });
-      expect(res.status).toBe(404);
-      expect(repos.tareas.updateChecklistItem).not.toHaveBeenCalled();
-    });
-
-    test('DELETE de un item de checklist de otro cliente → 404 y no se borra', async () => {
-      const res = await request(tareasApp)
-        .delete(`/${TAREA_AJENA.id}/checklist/${CHECKLIST_AJENO.id}`)
-        .set('Authorization', miToken());
-      expect(res.status).toBe(404);
-      expect(repos.tareas.softDeleteChecklistItem).not.toHaveBeenCalled();
-    });
-
-    test('el checklist de su propia tarea sí es accesible', async () => {
-      expect((await request(tareasApp).get(`/${TAREA_MIA.id}/checklist`).set('Authorization', miToken())).status).toBe(200);
-      expect((await request(tareasApp).post(`/${TAREA_MIA.id}/checklist`).set('Authorization', miToken()).send({ titulo: 'ok' })).status).toBe(201);
-      expect((await request(tareasApp).put(`/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`).set('Authorization', miToken()).send({ completado: true })).status).toBe(200);
-      expect((await request(tareasApp).delete(`/${TAREA_MIA.id}/checklist/${CHECKLIST_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
-    });
-
-    test('el personal de la firma accede al checklist de cualquier tarea', async () => {
-      expect((await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', adminToken())).status).toBe(200);
-    });
+  test('el personal de la firma accede al checklist de cualquier tarea', async () => {
+    expect((await request(tareasApp).get(`/${TAREA_AJENA.id}/checklist`).set('Authorization', adminToken())).status).toBe(200);
   });
 });
 
-describe('Comentarios y adjuntos de tarea', () => {
-  test('GET comentarios de la tarea de otro cliente → 404 y no se consulta', async () => {
-    const res = await request(colaboracionApp)
-      .get(`/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`)
-      .set('Authorization', miToken());
-    expect(res.status).toBe(404);
+describe('Comentarios y adjuntos de tarea: internos, un cliente del portal no entra', () => {
+  const rutas = [
+    ['get', `/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`],
+    ['post', '/comentarios'],
+    ['put', `/comentarios/${COMENTARIO_MIO.id}`],
+    ['delete', `/comentarios/${COMENTARIO_MIO.id}`],
+    ['get', `/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`],
+    ['post', '/adjuntos'],
+    ['delete', `/adjuntos/${ADJUNTO_MIO.id}`],
+  ];
+
+  test.each(rutas)('%s %s → 403 aunque la tarea sea de su propio expediente', async (metodo, ruta) => {
+    const res = await request(colaboracionApp)[metodo](ruta).set('Authorization', miToken())
+      .send({ tipo_entidad: 'tarea', id_tarea: TAREA_MIA.id, contenido: 'x', nombre_archivo: 'x.pdf' });
+    expect(res.status).toBe(403);
     expect(repos.colaboracion.findComentarios).not.toHaveBeenCalled();
-  });
-
-  test('POST comentario en la tarea de otro cliente → 404 y no se crea', async () => {
-    const res = await request(colaboracionApp)
-      .post('/comentarios')
-      .set('Authorization', miToken())
-      .send({ tipo_entidad: 'tarea', id_tarea: TAREA_AJENA.id, contenido: 'Intento ajeno' });
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.createComentario).not.toHaveBeenCalled();
-  });
-
-  test('PUT a un comentario de la tarea de otro cliente → 404 y no se actualiza', async () => {
-    const res = await request(colaboracionApp)
-      .put(`/comentarios/${COMENTARIO_AJENO.id}`)
-      .set('Authorization', miToken())
-      .send({ contenido: 'Editado' });
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.updateComentario).not.toHaveBeenCalled();
-  });
-
-  test('DELETE de un comentario de la tarea de otro cliente → 404 y no se borra', async () => {
-    const res = await request(colaboracionApp).delete(`/comentarios/${COMENTARIO_AJENO.id}`).set('Authorization', miToken());
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.softDeleteComentario).not.toHaveBeenCalled();
-  });
-
-  test('los comentarios de su propia tarea sí son accesibles', async () => {
-    expect((await request(colaboracionApp).get(`/comentarios?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`).set('Authorization', miToken())).status).toBe(200);
-    expect((await request(colaboracionApp).post('/comentarios').set('Authorization', miToken()).send({ tipo_entidad: 'tarea', id_tarea: TAREA_MIA.id, contenido: 'ok' })).status).toBe(201);
-    expect((await request(colaboracionApp).put(`/comentarios/${COMENTARIO_MIO.id}`).set('Authorization', miToken()).send({ contenido: 'ok' })).status).toBe(200);
-    expect((await request(colaboracionApp).delete(`/comentarios/${COMENTARIO_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
-  });
-
-  test('GET adjuntos de la tarea de otro cliente → 404 y no se consulta', async () => {
-    const res = await request(colaboracionApp)
-      .get(`/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_AJENA.id}`)
-      .set('Authorization', miToken());
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.findAdjuntos).not.toHaveBeenCalled();
-  });
-
-  test('POST adjunto en la tarea de otro cliente → 404 y no se crea', async () => {
-    const res = await request(colaboracionApp)
-      .post('/adjuntos')
-      .set('Authorization', miToken())
-      .send({ tipo_entidad: 'tarea', id_tarea: TAREA_AJENA.id, nombre_archivo: 'x.pdf' });
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.createAdjunto).not.toHaveBeenCalled();
-  });
-
-  test('DELETE de un adjunto de la tarea de otro cliente → 404 y no se borra', async () => {
-    const res = await request(colaboracionApp).delete(`/adjuntos/${ADJUNTO_AJENO.id}`).set('Authorization', miToken());
-    expect(res.status).toBe(404);
     expect(repos.colaboracion.softDeleteAdjunto).not.toHaveBeenCalled();
-  });
-
-  test('los adjuntos de su propia tarea sí son accesibles', async () => {
-    expect((await request(colaboracionApp).get(`/adjuntos?tipo_entidad=tarea&id_tarea=${TAREA_MIA.id}`).set('Authorization', miToken())).status).toBe(200);
-    expect((await request(colaboracionApp).post('/adjuntos').set('Authorization', miToken()).send({ tipo_entidad: 'tarea', id_tarea: TAREA_MIA.id, nombre_archivo: 'x.pdf' })).status).toBe(201);
-    expect((await request(colaboracionApp).delete(`/adjuntos/${ADJUNTO_MIO.id}`).set('Authorization', miToken())).status).toBe(204);
   });
 
   test('el personal de la firma accede a comentarios y adjuntos de cualquier tarea', async () => {

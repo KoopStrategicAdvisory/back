@@ -475,7 +475,9 @@ describe('Repositorio calendario', () => {
 
   test('findAgenda para un cliente solo trae lo de su propio expediente', async () => {
     const agenda = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: clienteIntId });
-    expect(agenda).toHaveLength(3);
+    // La audiencia y la reunión de su expediente; la tarea es trabajo interno y no se le muestra.
+    expect(agenda).toHaveLength(2);
+    expect(agenda.map((a) => a.tipo).sort()).toEqual(['audiencia', 'reunion']);
   });
 
   test('un anuncio dirigido a clientes especificos no aparece para otro cliente', async () => {

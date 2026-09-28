@@ -49,6 +49,7 @@ async function _bootstrap(pool) {
     await pool.query(fs.readFileSync(path.join(__dirname, 'etapas-calidad.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-tablas.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-duracion.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'visibilidad-cliente.sql'), 'utf8'));
     return;
   }
 
@@ -67,6 +68,7 @@ async function _bootstrap(pool) {
   await pool.query(fs.readFileSync(path.join(__dirname, 'etapas-calidad.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-tablas.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-duracion.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'visibilidad-cliente.sql'), 'utf8'));
 }
 
 // Ejecuta fn(tx) dentro de una transaccion con el contexto de auditoria del usuario.

@@ -1,4 +1,5 @@
 'use strict';
+const { soloPropietario, deTablero } = require('../_acceso');
 const { body } = require('express-validator');
 const { authenticate } = require('../../../middleware/auth');
 const validate = require('../../../middleware/validate');
@@ -17,6 +18,6 @@ async function handler(req, res, next) {
 }
 module.exports = {
   method: 'POST', path: '/:id/columnas',
-  middleware: [authenticate, ...rules, validate],
+  middleware: [authenticate, soloPropietario(deTablero), ...rules, validate],
   handler,
 };

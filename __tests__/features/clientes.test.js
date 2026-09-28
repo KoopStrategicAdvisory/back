@@ -14,7 +14,7 @@ jest.mock('../../src/repositories', () => ({
 }));
 
 const request = require('supertest');
-const { makeApp, adminToken, lawyerToken } = require('../helpers');
+const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
 const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/clientes'));
@@ -153,5 +153,44 @@ describe('DELETE /clientes/:id', () => {
       .set('Authorization', adminToken());
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe('Privacidad: un cliente del portal no ve a los demás clientes', () => {
+  const miToken = () => clientToken({ id_cliente: 1 });
+
+  it('no puede listar la cartera de clientes de la firma → 403', async () => {
+    const res = await request(app).get('/').set('Authorization', miToken());
+    expect(res.status).toBe(403);
+    expect(repos.clientes.findAll).not.toHaveBeenCalled();
+  });
+
+  it('una cuenta sin ningun rol tampoco → 403', async () => {
+    const res = await request(app).get('/').set('Authorization', lawyerToken({ roles: [] }));
+    expect(res.status).toBe(403);
+  });
+
+  it('el personal sí la lista', async () => {
+    repos.clientes.findAll.mockResolvedValue([CLIENT]);
+    repos.clientes.count.mockResolvedValue(1);
+    expect((await request(app).get('/').set('Authorization', lawyerToken())).status).toBe(200);
+  });
+
+  it('puede ver su propia ficha', async () => {
+    repos.clientes.findById.mockResolvedValue(CLIENT);
+    const res = await request(app).get('/1').set('Authorization', miToken());
+    expect(res.status).toBe(200);
+  });
+
+  it('la ficha de otro cliente → 404 (no se revela que existe)', async () => {
+    repos.clientes.findById.mockResolvedValue({ ...CLIENT, id: 2 });
+    const res = await request(app).get('/2').set('Authorization', miToken());
+    expect(res.status).toBe(404);
+  });
+
+  it('una cuenta sin ningun rol no ve fichas → 403', async () => {
+    repos.clientes.findById.mockResolvedValue(CLIENT);
+    const res = await request(app).get('/1').set('Authorization', lawyerToken({ roles: [] }));
+    expect(res.status).toBe(403);
   });
 });

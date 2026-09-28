@@ -1,16 +1,17 @@
 'use strict';
-const { authenticate } = require('../../../middleware/auth');
 const { financiero } = require('../../../repositories');
+const { soloLectura, filtroDeLista, paginacion } = require('../_acceso');
 
 async function handler(req, res, next) {
   try {
-    const { id_expediente, id_honorario, active = 'true', limit = '50', offset = '0' } = req.query;
+    const filtro = await filtroDeLista(req, res);
+    if (!filtro) return;
     const rows = await financiero.findPagos({
-      id_expediente: id_expediente ? Number(id_expediente) : undefined,
-      id_honorario: id_honorario ? Number(id_honorario) : undefined,
-      active: active !== 'false', limit: Number(limit), offset: Number(offset),
+      ...filtro,
+      id_honorario: req.query.id_honorario ? Number(req.query.id_honorario) : undefined,
+      active: req.query.active !== 'false', ...paginacion(req),
     });
     res.json(rows);
   } catch (err) { next(err); }
 }
-module.exports = { method: 'GET', path: '/', middleware: [authenticate], handler };
+module.exports = { method: 'GET', path: '/', middleware: soloLectura, handler };

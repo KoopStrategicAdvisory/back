@@ -1,6 +1,14 @@
 'use strict';
 const express = require('express');
 const router  = express.Router();
+const { authenticate } = require('../../middleware/auth');
+const { requireStaff } = require('../../middleware/clientScope');
+
+// Las tareas, sus checklists y comentarios son trabajo interno del equipo
+// ("presionar al cliente por el pago", estrategia...). Un cliente del portal no
+// entra a nada de aqui; lo suyo se le muestra por actuaciones y documentos
+// marcados como visibles.
+router.use(authenticate, requireStaff);
 
 const slices = [
   require('./mis-tareas'),
