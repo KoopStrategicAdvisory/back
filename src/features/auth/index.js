@@ -7,6 +7,8 @@ const slices = [
   require('./login'),
   require('./logout'),
   require('./me'),
+  require('./update-me'),
+  require('./change-password'),
   require('./refresh'),
   require('./forgot-password'),
   require('./reset-password'),

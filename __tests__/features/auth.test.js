@@ -18,6 +18,7 @@ jest.mock('../../src/repositories', () => ({
     setEmailVerified: jest.fn(),
     resetPendingRegistration: jest.fn(),
     addRole: jest.fn(),
+    update: jest.fn(),
   },
   clientes: { findByDocumento: jest.fn(), findById: jest.fn() },
   catalogos: { roles: { findAll: jest.fn().mockResolvedValue([]) } },
@@ -31,7 +32,7 @@ jest.mock('../../src/db/client', () => ({
 const request   = require('supertest');
 const bcrypt    = require('bcrypt');
 const jwt       = require('jsonwebtoken');
-const { makeApp, adminToken, refreshToken } = require('../helpers');
+const { makeApp, adminToken, clientToken, refreshToken } = require('../helpers');
 const repos     = require('../../src/repositories');
 const dbClient  = require('../../src/db/client');
 
@@ -207,6 +208,147 @@ describe('GET /me', () => {
 
     const res = await request(app).get('/me').set('Authorization', adminToken());
     expect(res.status).toBe(404);
+  });
+});
+
+// ─── Mi cuenta: editar mis datos ───────────────────────────────────────────
+
+describe('PUT /me', () => {
+  const USUARIO = { id: 1, nombre: 'Ana', email: 'ana@test.com', active: true, roles: [], password_hash: 'x' };
+
+  it('actualiza el teléfono, el cargo y la tarjeta profesional del equipo', async () => {
+    repos.users.update.mockResolvedValue({ id: 1 });
+    repos.users.findById.mockResolvedValue(USUARIO);
+
+    const res = await request(app).put('/me').set('Authorization', adminToken())
+      .send({ telefono_principal: '300 111 2222', cargo: 'Socia', numero_tarjeta_prof: 'TP-123' });
+
+    expect(res.status).toBe(200);
+    expect(repos.users.update).toHaveBeenCalledWith(
+      expect.any(Number),
+      { telefono_principal: '300 111 2222', cargo: 'Socia', numero_tarjeta_prof: 'TP-123', tarjeta_profesional: true },
+      expect.anything()
+    );
+    expect(res.body.password_hash).toBeUndefined();
+  });
+
+  it('un cliente solo puede cambiar su teléfono: cargo y tarjeta se ignoran', async () => {
+    repos.users.update.mockResolvedValue({ id: 1 });
+    repos.users.findById.mockResolvedValue(USUARIO);
+
+    const res = await request(app).put('/me').set('Authorization', clientToken())
+      .send({ telefono_principal: '310 000 0000', cargo: 'Socio', numero_tarjeta_prof: 'TP-9' });
+
+    expect(res.status).toBe(200);
+    expect(repos.users.update).toHaveBeenCalledWith(expect.any(Number), { telefono_principal: '310 000 0000' }, expect.anything());
+  });
+
+  it('no deja cambiar el correo, el rol ni el estado de la cuenta', async () => {
+    repos.users.update.mockResolvedValue({ id: 1 });
+    repos.users.findById.mockResolvedValue(USUARIO);
+
+    await request(app).put('/me').set('Authorization', adminToken())
+      .send({ email: 'otro@test.com', active: false, roles: ['super_admin'], telefono_principal: '1' });
+
+    expect(repos.users.update).toHaveBeenCalledWith(expect.any(Number), { telefono_principal: '1' }, expect.anything());
+  });
+
+  it('un texto vacío borra el dato (queda en null)', async () => {
+    repos.users.update.mockResolvedValue({ id: 1 });
+    repos.users.findById.mockResolvedValue(USUARIO);
+
+    await request(app).put('/me').set('Authorization', adminToken()).send({ telefono_principal: '  ' });
+    expect(repos.users.update).toHaveBeenCalledWith(expect.any(Number), { telefono_principal: null }, expect.anything());
+  });
+
+  it('returns 400 when el teléfono es demasiado largo', async () => {
+    const res = await request(app).put('/me').set('Authorization', adminToken())
+      .send({ telefono_principal: '1'.repeat(31) });
+    expect(res.status).toBe(400);
+    expect(repos.users.update).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 without token', async () => {
+    const res = await request(app).put('/me').send({ telefono_principal: '1' });
+    expect(res.status).toBe(401);
+  });
+});
+
+// ─── Mi cuenta: cambiar contraseña ─────────────────────────────────────────
+
+describe('POST /change-password', () => {
+  let hashActual;
+  beforeAll(async () => { hashActual = await bcrypt.hash('ClaveActual1', 1); });
+
+  const usuario = () => ({ id: 1, active: true, password_hash: hashActual, locked_until: null });
+
+  it('cambia la contraseña cuando la actual es correcta', async () => {
+    repos.users.findById.mockResolvedValue(usuario());
+    repos.users.updatePassword.mockResolvedValue({ id: 1 });
+
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'ClaveActual1', new_password: 'ClaveNueva99' });
+
+    expect(res.status).toBe(200);
+    const [, nuevoHash] = repos.users.updatePassword.mock.calls[0];
+    expect(await bcrypt.compare('ClaveNueva99', nuevoHash)).toBe(true);
+    expect(repos.users.resetFailedAttempts).toHaveBeenCalled();
+  });
+
+  it('returns 400 (no 401) cuando la contraseña actual es incorrecta, y cuenta el intento', async () => {
+    repos.users.findById.mockResolvedValue(usuario());
+    repos.users.incrementFailedAttempts.mockResolvedValue(1);
+
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'Equivocada1', new_password: 'ClaveNueva99' });
+
+    expect(res.status).toBe(400);
+    expect(repos.users.incrementFailedAttempts).toHaveBeenCalled();
+    expect(repos.users.updatePassword).not.toHaveBeenCalled();
+  });
+
+  it('bloquea la cuenta al quinto intento fallido', async () => {
+    repos.users.findById.mockResolvedValue(usuario());
+    repos.users.incrementFailedAttempts.mockResolvedValue(5);
+
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'Equivocada1', new_password: 'ClaveNueva99' });
+
+    expect(res.status).toBe(423);
+    expect(repos.users.lockUntil).toHaveBeenCalled();
+  });
+
+  it('returns 423 si la cuenta ya está bloqueada, sin probar la contraseña', async () => {
+    repos.users.findById.mockResolvedValue({ ...usuario(), locked_until: new Date(Date.now() + 60000).toISOString() });
+
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'ClaveActual1', new_password: 'ClaveNueva99' });
+
+    expect(res.status).toBe(423);
+    expect(repos.users.updatePassword).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when la contraseña nueva es igual a la actual', async () => {
+    repos.users.findById.mockResolvedValue(usuario());
+
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'ClaveActual1', new_password: 'ClaveActual1' });
+
+    expect(res.status).toBe(400);
+    expect(repos.users.updatePassword).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when la contraseña nueva es muy corta', async () => {
+    const res = await request(app).post('/change-password').set('Authorization', adminToken())
+      .send({ current_password: 'ClaveActual1', new_password: 'corta' });
+    expect(res.status).toBe(400);
+    expect(repos.users.updatePassword).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 without token', async () => {
+    const res = await request(app).post('/change-password')
+      .send({ current_password: 'ClaveActual1', new_password: 'ClaveNueva99' });
+    expect(res.status).toBe(401);
   });
 });
 
