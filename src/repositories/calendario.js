@@ -63,9 +63,9 @@ async function createEvento(data, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(`
       INSERT INTO evento_calendario
-        (tipo, titulo, descripcion, fecha, hora, id_expediente, id_usuario_responsable,
+        (tipo, titulo, descripcion, fecha, hora, duracion_minutos, id_expediente, id_usuario_responsable,
          id_usuario_creador, visible_todos_clientes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
       RETURNING *
     `, [
       data.tipo,
@@ -73,6 +73,7 @@ async function createEvento(data, userId) {
       data.descripcion ?? null,
       data.fecha,
       data.hora ?? null,
+      data.duracion_minutos ?? null,
       data.id_expediente ?? null,
       data.id_usuario_responsable ?? null,
       userId,
@@ -89,7 +90,7 @@ async function createEvento(data, userId) {
 async function updateEvento(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
-      'tipo', 'titulo', 'descripcion', 'fecha', 'hora',
+      'tipo', 'titulo', 'descripcion', 'fecha', 'hora', 'duracion_minutos',
       'id_expediente', 'id_usuario_responsable', 'visible_todos_clientes', 'active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
@@ -145,7 +146,7 @@ async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente,
     ...audienciasRows.map(mapAudiencia),
     ...eventosRows.map(mapEvento),
   ];
-  agenda.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  agenda.sort((a, b) => ordKey(a) - ordKey(b));
   return agenda;
 }
 
@@ -169,12 +170,25 @@ function mapAudiencia(a) {
 
 function mapEvento(ev) {
   return {
-    tipo: ev.tipo, id: ev.id, fecha: ev.fecha, titulo: ev.titulo, descripcion: ev.descripcion,
+    tipo: ev.tipo, id: ev.id, fecha: ev.fecha, hora: ev.hora, duracion_minutos: ev.duracion_minutos,
+    titulo: ev.titulo, descripcion: ev.descripcion,
     id_expediente: ev.id_expediente,
     id_usuario: ev.id_usuario_responsable, nombre_usuario: ev.nombre_responsable,
     visible_todos_clientes: ev.visible_todos_clientes, cliente_ids: ev.cliente_ids,
     raw: ev,
   };
+}
+
+// Marca de tiempo comparable para ordenar la agenda cronológicamente: una
+// audiencia ya trae hora real (timestamptz); un evento la trae aparte (fecha +
+// hora, opcional); una tarea nunca tiene hora (solo fecha límite) — se ordena
+// al inicio de su día. Antes se comparaba `fecha` como texto, lo que mezclaba
+// mal fechas con y sin hora dentro del mismo día.
+function ordKey(item) {
+  if (item.tipo === 'audiencia') return new Date(item.fecha).getTime();
+  const fechaBase = String(item.fecha).slice(0, 10);
+  if (item.tipo !== 'tarea' && item.hora) return new Date(`${fechaBase}T${item.hora}`).getTime();
+  return new Date(`${fechaBase}T00:00:00`).getTime();
 }
 
 module.exports = {

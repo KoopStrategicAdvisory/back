@@ -8,6 +8,8 @@ const rules = [
   body('tipo').isIn(['reunion', 'anuncio']).withMessage('tipo debe ser reunion o anuncio.'),
   body('titulo').trim().notEmpty().withMessage('El título es requerido.'),
   body('fecha').notEmpty().withMessage('La fecha es requerida.'),
+  body('hora').optional({ nullable: true }).matches(/^\d{2}:\d{2}(:\d{2})?$/).withMessage('hora debe tener formato HH:mm.'),
+  body('duracion_minutos').optional({ nullable: true }).isInt({ min: 15 }).withMessage('duracion_minutos debe ser un entero mayor o igual a 15.'),
 ];
 
 async function handler(req, res, next) {

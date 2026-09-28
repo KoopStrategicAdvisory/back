@@ -434,6 +434,45 @@ describe('Repositorio calendario', () => {
     expect(agenda.find((a) => a.tipo === 'reunion').id).toBe(eventoAgendaId);
   });
 
+  test('createEvento/updateEvento hacen sobrevivir hora y duracion_minutos', async () => {
+    const evento = await calendario.createEvento({
+      tipo: 'reunion', titulo: 'Reunión con hora y duración', fecha: FECHA, hora: '10:00', duracion_minutos: 45,
+    }, lawyerId);
+    expect(evento.hora).toMatch(/^10:00/);
+    expect(Number(evento.duracion_minutos)).toBe(45);
+
+    const actualizado = await calendario.updateEvento(evento.id, { hora: '15:30', duracion_minutos: 90 }, lawyerId);
+    expect(actualizado.hora).toMatch(/^15:30/);
+    expect(Number(actualizado.duracion_minutos)).toBe(90);
+
+    const agenda = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA });
+    const enAgenda = agenda.find((a) => a.id === evento.id && a.tipo === 'reunion');
+    expect(enAgenda.hora).toMatch(/^15:30/);
+    expect(Number(enAgenda.duracion_minutos)).toBe(90);
+  });
+
+  test('findAgenda ordena cronologicamente mezclando tareas (sin hora), audiencias y eventos', async () => {
+    const fechaOrden = '2027-04-20';
+    const tareaSinHora = await tareas.create({
+      titulo: 'Tarea orden', id_expediente: expedienteIntId, id_estado_tarea: estadoPendienteId, fecha_limite: fechaOrden,
+    }, lawyerId);
+    const eventoTarde = await calendario.createEvento({
+      tipo: 'reunion', titulo: 'Reunión tarde', fecha: fechaOrden, hora: '16:00',
+    }, lawyerId);
+    const eventoTemprano = await calendario.createEvento({
+      tipo: 'anuncio', titulo: 'Anuncio temprano', fecha: fechaOrden, hora: '08:00', visible_todos_clientes: true,
+    }, lawyerId);
+
+    const agenda = await calendario.findAgenda({ fecha_desde: fechaOrden, fecha_hasta: fechaOrden });
+    const orden = agenda.map((a) => a.id + ':' + a.tipo);
+    const idxTareaSinHora = orden.indexOf(tareaSinHora.id + ':tarea');
+    const idxEventoTemprano = orden.indexOf(eventoTemprano.id + ':anuncio');
+    const idxEventoTarde = orden.indexOf(eventoTarde.id + ':reunion');
+    // Sin hora (tarea) va al inicio del día; luego 08:00 antes que 16:00.
+    expect(idxTareaSinHora).toBeLessThan(idxEventoTemprano);
+    expect(idxEventoTemprano).toBeLessThan(idxEventoTarde);
+  });
+
   test('findAgenda para un cliente solo trae lo de su propio expediente', async () => {
     const agenda = await calendario.findAgenda({ fecha_desde: FECHA, fecha_hasta: FECHA, id_cliente: clienteIntId });
     expect(agenda).toHaveLength(3);

@@ -94,6 +94,34 @@ describe('POST /calendario/eventos', () => {
       .send({ tipo: 'reunion', titulo: 'x', fecha: '2027-01-10' });
     expect(res.status).toBe(403);
   });
+
+  it('returns 201 con hora y duracion_minutos', async () => {
+    repos.calendario.createEvento.mockResolvedValue({ ...EVENTO, hora: '10:00', duracion_minutos: 45 });
+    const res = await request(app)
+      .post('/eventos')
+      .set('Authorization', lawyerToken())
+      .send({ tipo: 'reunion', titulo: 'Reunión de equipo', fecha: '2027-01-10', hora: '10:00', duracion_minutos: 45 });
+    expect(res.status).toBe(201);
+    expect(repos.calendario.createEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ hora: '10:00', duracion_minutos: 45 }), expect.anything()
+    );
+  });
+
+  it('returns 400 when duracion_minutos is below 15', async () => {
+    const res = await request(app)
+      .post('/eventos')
+      .set('Authorization', adminToken())
+      .send({ tipo: 'reunion', titulo: 'x', fecha: '2027-01-10', duracion_minutos: 5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 when hora has an invalid format', async () => {
+    const res = await request(app)
+      .post('/eventos')
+      .set('Authorization', adminToken())
+      .send({ tipo: 'reunion', titulo: 'x', fecha: '2027-01-10', hora: 'diez' });
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('PUT /calendario/eventos/:id', () => {
@@ -110,6 +138,26 @@ describe('PUT /calendario/eventos/:id', () => {
     repos.calendario.updateEvento.mockResolvedValue(null);
     const res = await request(app).put('/eventos/99').set('Authorization', adminToken()).send({});
     expect(res.status).toBe(404);
+  });
+
+  it('returns 200 al reprogramar hora y duracion_minutos (arrastrar en la agenda)', async () => {
+    repos.calendario.updateEvento.mockResolvedValue({ ...EVENTO, hora: '15:30', duracion_minutos: 90 });
+    const res = await request(app)
+      .put('/eventos/1')
+      .set('Authorization', adminToken())
+      .send({ fecha: '2027-01-11', hora: '15:30', duracion_minutos: 90 });
+    expect(res.status).toBe(200);
+    expect(repos.calendario.updateEvento).toHaveBeenCalledWith(
+      1, expect.objectContaining({ hora: '15:30', duracion_minutos: 90 }), expect.anything()
+    );
+  });
+
+  it('returns 400 when duracion_minutos is below 15', async () => {
+    const res = await request(app)
+      .put('/eventos/1')
+      .set('Authorization', adminToken())
+      .send({ duracion_minutos: 10 });
+    expect(res.status).toBe(400);
   });
 });
 

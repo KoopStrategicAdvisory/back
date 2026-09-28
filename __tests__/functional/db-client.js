@@ -26,7 +26,7 @@ async function _bootstrap(db) {
   // luego cada migración idempotente. Sin esto, las pruebas funcionales
   // corren contra un esquema más viejo que el real y no detectan columnas
   // que solo viven en las migraciones (como iter_procesal_plantilla.id_calidad_actor).
-  const migraciones = ['seguimiento-diario.sql', 'sistema-usuario.sql', 'etapas-calidad.sql'];
+  const migraciones = ['seguimiento-diario.sql', 'sistema-usuario.sql', 'etapas-calidad.sql', 'calendario-duracion.sql'];
   if (rows[0].ready) {
     for (const m of migraciones) await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db', m), 'utf8'));
     return;
