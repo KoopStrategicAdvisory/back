@@ -127,7 +127,7 @@ async function create(data, userId) {
 async function update(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
-      'numero_de_expediente','numero_radicado_despacho',
+      'numero_de_expediente','numero_radicado_despacho','id_usuario',
       'id_cliente','id_calidad_usuario','id_tipo_proc_subtipo_proc_tipo_pre',
       'contraparte','juzgado_o_autoridad_que_conoce','correo_juzgado','direccion_juzgado','id_estado_proceso','active',
     ];
@@ -232,15 +232,21 @@ async function createEtapa(id_expediente, data, userId) {
 async function updateEtapa(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
-      'id_instancia','id_estado_etapa','fecha_inicio','fecha_vencimiento',
+      'id_etapa','orden','id_instancia','id_estado_etapa','fecha_inicio','fecha_vencimiento',
       'fecha_fin_real','id_usuario_responsable','observaciones','active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findEtapaById(id);
     const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
     const vals = entries.map(([, v]) => v);
+    // Al completarla queda constancia de cuando terminó (si nadie indicó otra fecha).
+    let extra = '';
+    if (data.id_estado_etapa && data.fecha_fin_real === undefined) {
+      const { rows: est } = await tx.query('SELECT nombre FROM estado_etapa WHERE id = $1', [data.id_estado_etapa]);
+      if (/^completada$/i.test(est[0]?.nombre || '')) extra = ', fecha_fin_real = COALESCE(fecha_fin_real, CURRENT_DATE)';
+    }
     const { rows } = await tx.query(
-      `UPDATE expediente_etapas SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
+      `UPDATE expediente_etapas SET ${sets}${extra}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]
     );
     return rows[0] ?? null;

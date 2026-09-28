@@ -15,6 +15,7 @@ jest.mock('../../src/repositories', () => ({
     findMisTareas:           jest.fn(),
     findProximasVencer:      jest.fn(),
     findChecklist:           jest.fn(),
+    findChecklistById:       jest.fn(),
     createChecklistItem:     jest.fn(),
     updateChecklistItem:     jest.fn(),
     softDeleteChecklistItem: jest.fn(),
@@ -22,7 +23,7 @@ jest.mock('../../src/repositories', () => ({
 }));
 
 const request = require('supertest');
-const { makeApp, adminToken, lawyerToken } = require('../helpers');
+const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
 const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/tareas'));
@@ -30,6 +31,13 @@ const app = makeApp(require('../../src/features/tareas'));
 const TAREA    = { id: 1, titulo: 'Revisar contrato', id_expediente: 5 };
 const EXPEDIENTE_MOCK = { id: 5, id_usuario: 2 };
 const CHECKLIST = { id: 10, descripcion: 'Verificar firma', id_tarea: 1, completado: false };
+
+beforeEach(() => {
+  // Por defecto la tarea existe y su expediente es del abogado 2; el checklist y el item también.
+  repos.tareas.findById.mockResolvedValue(TAREA);
+  repos.expedientes.findById.mockResolvedValue(EXPEDIENTE_MOCK);
+  repos.tareas.findChecklistById.mockResolvedValue(CHECKLIST);
+});
 
 describe('GET /tareas/mis-tareas', () => {
   it('returns 200 with tasks assigned to current user', async () => {
@@ -278,5 +286,106 @@ describe('DELETE /tareas/:id/checklist/:itemId', () => {
       .set('Authorization', adminToken());
 
     expect(res.status).toBe(204);
+  });
+});
+
+// ── Delegar: el socio le da una tarea a otro miembro del equipo ──────────────
+
+describe('Delegar tareas: quien la recibe la ve y la avanza, sin ser dueño del expediente', () => {
+  // Expediente 5 es del abogado 2 (lawyerToken). Quien recibe la tarea es el usuario 9.
+  const ASIGNADO = 9;
+  const asignadoToken = () => lawyerToken({ sub: String(ASIGNADO) });
+  const TAREA_DELEGADA = { ...TAREA, id_usuario_asignado: ASIGNADO };
+
+  beforeEach(() => {
+    repos.tareas.findById.mockResolvedValue(TAREA_DELEGADA);
+    repos.tareas.findAll.mockResolvedValue([]);
+    repos.tareas.count.mockResolvedValue(0);
+    repos.expedientes.findIdsByUsuario = jest.fn().mockResolvedValue([]);
+  });
+
+  it('en su lista entran las tareas de sus expedientes MÁS las que le asignaron', async () => {
+    await request(app).get('/').set('Authorization', asignadoToken());
+    expect(repos.tareas.findAll).toHaveBeenCalledWith(expect.objectContaining({
+      alcance: { ids_expediente: [], id_usuario: ASIGNADO },
+    }));
+    // y el total se calcula con los mismos filtros
+    expect(repos.tareas.count).toHaveBeenCalledWith(expect.objectContaining({
+      alcance: { ids_expediente: [], id_usuario: ASIGNADO },
+    }));
+  });
+
+  it('puede abrir el detalle de la tarea que le asignaron', async () => {
+    expect((await request(app).get('/1').set('Authorization', asignadoToken())).status).toBe(200);
+  });
+
+  it('otro colega al que no se la asignaron → 404', async () => {
+    const res = await request(app).get('/1').set('Authorization', lawyerToken({ sub: '77' }));
+    expect(res.status).toBe(404);
+  });
+
+  it('puede cambiar el estado y dejar observaciones', async () => {
+    repos.tareas.update.mockResolvedValue({ ...TAREA_DELEGADA, id_estado_tarea: 3 });
+    const res = await request(app).put('/1').set('Authorization', asignadoToken())
+      .send({ id_estado_tarea: 3, observaciones: 'Listo' });
+    expect(res.status).toBe(200);
+    expect(repos.tareas.update).toHaveBeenCalled();
+  });
+
+  it('pero no puede cambiar la fecha, el título ni reasignarla → 403', async () => {
+    for (const cambio of [{ fecha_limite: '2030-01-01' }, { titulo: 'x' }, { id_usuario_asignado: 4 }]) {
+      const res = await request(app).put('/1').set('Authorization', asignadoToken()).send(cambio);
+      expect(res.status).toBe(403);
+    }
+    expect(repos.tareas.update).not.toHaveBeenCalled();
+  });
+
+  it('el abogado responsable del expediente sí puede cambiar todo', async () => {
+    repos.tareas.update.mockResolvedValue(TAREA_DELEGADA);
+    repos.users.getRoles.mockResolvedValue([{ id: 3, nombre: 'abogado' }]);
+    const res = await request(app).put('/1').set('Authorization', lawyerToken()).send({ titulo: 'Nuevo' });
+    expect(res.status).toBe(200);
+  });
+
+  it('un colega sin relación con la tarea no la puede modificar → 404', async () => {
+    const res = await request(app).put('/1').set('Authorization', lawyerToken({ sub: '77' })).send({ id_estado_tarea: 3 });
+    expect(res.status).toBe(404);
+    expect(repos.tareas.update).not.toHaveBeenCalled();
+  });
+
+  it('el asignado no puede borrar la tarea (solo el responsable del expediente) → 404', async () => {
+    const res = await request(app).delete('/1').set('Authorization', asignadoToken());
+    expect(res.status).toBe(404);
+    expect(repos.tareas.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('el asignado marca items del checklist', async () => {
+    repos.tareas.updateChecklistItem.mockResolvedValue({ ...CHECKLIST, completado: true });
+    const res = await request(app).put('/1/checklist/10').set('Authorization', asignadoToken()).send({ completado: true });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('Checklist: el equipo también queda acotado a lo suyo (antes no se comprobaba nada)', () => {
+  it('un abogado sin relación con la tarea no lee su checklist → 404', async () => {
+    const res = await request(app).get('/1/checklist').set('Authorization', lawyerToken({ sub: '77' }));
+    expect(res.status).toBe(404);
+    expect(repos.tareas.findChecklist).not.toHaveBeenCalled();
+  });
+
+  it('ni agrega, ni edita, ni borra items → 404', async () => {
+    const otro = lawyerToken({ sub: '77' });
+    expect((await request(app).post('/1/checklist').set('Authorization', otro).send({ titulo: 'x' })).status).toBe(404);
+    expect((await request(app).put('/1/checklist/10').set('Authorization', otro).send({ completado: true })).status).toBe(404);
+    expect((await request(app).delete('/1/checklist/10').set('Authorization', otro)).status).toBe(404);
+    expect(repos.tareas.createChecklistItem).not.toHaveBeenCalled();
+    expect(repos.tareas.updateChecklistItem).not.toHaveBeenCalled();
+    expect(repos.tareas.softDeleteChecklistItem).not.toHaveBeenCalled();
+  });
+
+  it('una tarea que no existe → 404', async () => {
+    repos.tareas.findById.mockResolvedValue(null);
+    expect((await request(app).get('/99/checklist').set('Authorization', lawyerToken())).status).toBe(404);
+    expect((await request(app).post('/99/checklist').set('Authorization', lawyerToken()).send({ titulo: 'x' })).status).toBe(404);
   });
 });

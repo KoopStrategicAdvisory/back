@@ -21,6 +21,7 @@ jest.mock('../../src/repositories', () => ({
     findById:   jest.fn(),
     softDelete: jest.fn(),
   },
+  users: { findById: jest.fn() },
 }));
 
 // Borrar un expediente también limpia sus documentos en S3; aquí no se toca S3.
@@ -332,5 +333,74 @@ describe('Etapas: el cliente no ve lo interno', () => {
     repos.expedientes.findEtapas.mockResolvedValue([{ id: 10, observaciones: 'nota interna' }]);
     const res = await request(app).get('/1/etapas').set('Authorization', adminToken());
     expect(res.body[0].observaciones).toBe('nota interna');
+  });
+});
+
+// ── Eliminar conserva los archivos; reasignar al abogado responsable ─────────
+
+describe('DELETE /expedientes/:id: los archivos de S3 se conservan', () => {
+  it('marca el expediente inactivo y NO toca S3 (antes purgaba la carpeta sin vuelta atrás)', async () => {
+    const s3 = require('../../src/services/s3');
+    repos.expedientes.findById.mockResolvedValue({ id: 1, id_usuario: 2, numero_de_expediente: 'EXP-001' });
+    repos.expedientes.softDelete.mockResolvedValue({ id: 1 });
+
+    const res = await request(app).delete('/1').set('Authorization', adminToken());
+
+    expect(res.status).toBe(204);
+    expect(repos.expedientes.softDelete).toHaveBeenCalledWith(1, '1');
+    expect(s3.deletePrefix).not.toHaveBeenCalled();
+  });
+});
+
+describe('PUT /expedientes/:id: cambiar el abogado responsable', () => {
+  const ACTUAL = { id: 1, id_usuario: 2, numero_de_expediente: 'EXP-001' };
+  const socioToken = () => lawyerToken({ sub: '7', roles: ['socio'] });
+
+  beforeEach(() => {
+    repos.expedientes.findById.mockResolvedValue(ACTUAL);
+    repos.expedientes.update.mockResolvedValue({ ...ACTUAL, id_usuario: 9 });
+    repos.users.findById.mockResolvedValue({ id: 9, active: true, roles: [{ nombre: 'abogado' }] });
+  });
+
+  it('un administrador reasigna a otro abogado del equipo', async () => {
+    const res = await request(app).put('/1').set('Authorization', adminToken()).send({ id_usuario: 9 });
+    expect(res.status).toBe(200);
+    expect(repos.expedientes.update).toHaveBeenCalledWith(1, expect.objectContaining({ id_usuario: 9 }), '1');
+  });
+
+  it('un socio también', async () => {
+    const res = await request(app).put('/1').set('Authorization', socioToken()).send({ id_usuario: 9 });
+    expect(res.status).toBe(200);
+  });
+
+  it('el abogado responsable NO puede regalar el expediente a otro → 403', async () => {
+    const res = await request(app).put('/1').set('Authorization', lawyerToken()).send({ id_usuario: 9 });
+    expect(res.status).toBe(403);
+    expect(repos.expedientes.update).not.toHaveBeenCalled();
+  });
+
+  it('no se puede asignar a un cliente ni a alguien sin rol de equipo → 400', async () => {
+    repos.users.findById.mockResolvedValue({ id: 9, active: true, roles: [{ nombre: 'cliente' }] });
+    const res = await request(app).put('/1').set('Authorization', adminToken()).send({ id_usuario: 9 });
+    expect(res.status).toBe(400);
+    expect(repos.expedientes.update).not.toHaveBeenCalled();
+  });
+
+  it('ni a alguien desactivado o que no existe → 400', async () => {
+    repos.users.findById.mockResolvedValue({ id: 9, active: false, roles: [{ nombre: 'abogado' }] });
+    expect((await request(app).put('/1').set('Authorization', adminToken()).send({ id_usuario: 9 })).status).toBe(400);
+    repos.users.findById.mockResolvedValue(null);
+    expect((await request(app).put('/1').set('Authorization', adminToken()).send({ id_usuario: 99 })).status).toBe(400);
+  });
+
+  it('mandar el mismo responsable de siempre (formulario completo) no requiere ser admin', async () => {
+    repos.expedientes.update.mockResolvedValue(ACTUAL);
+    const res = await request(app).put('/1').set('Authorization', lawyerToken()).send({ id_usuario: 2, contraparte: 'X' });
+    expect(res.status).toBe(200);
+  });
+
+  it('un id_usuario que no es número → 400', async () => {
+    const res = await request(app).put('/1').set('Authorization', adminToken()).send({ id_usuario: 'abc' });
+    expect(res.status).toBe(400);
   });
 });

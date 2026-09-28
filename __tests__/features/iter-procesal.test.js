@@ -217,8 +217,35 @@ describe('POST /iter-procesal/:id/tareas', () => {
 
     expect(res.status).toBe(201);
     expect(repos.iterProcesal.createTareaPlantilla).toHaveBeenCalledWith(
-      expect.objectContaining({ id_iter_procesal_plantilla: 1 }), '1'
+      expect.objectContaining({ id_iter_plantilla: 1 }), '1'
     );
+  });
+
+  it('el repositorio recibe el nombre de campo que de verdad usa (regresión: antes llegaba vacío y siempre fallaba)', async () => {
+    repos.iterProcesal.createTareaPlantilla.mockResolvedValue(TAREA);
+    await request(app).post('/7/tareas').set('Authorization', adminToken()).send({ titulo: 'x' });
+    const enviado = repos.iterProcesal.createTareaPlantilla.mock.calls[0][0];
+    expect(enviado.id_iter_plantilla).toBe(7);
+    expect(enviado).not.toHaveProperty('id_iter_procesal_plantilla');
+  });
+
+  it.each(['S', 'true', '1'])('dias_habiles "%s" no es H, C ni M → 400', async (valor) => {
+    const res = await request(app).post('/1/tareas').set('Authorization', adminToken()).send({ titulo: 'x', dias_habiles: valor });
+    expect(res.status).toBe(400);
+    expect(repos.iterProcesal.createTareaPlantilla).not.toHaveBeenCalled();
+  });
+
+  it('dias_desde_etapa negativo → 400', async () => {
+    const res = await request(app).post('/1/tareas').set('Authorization', adminToken()).send({ titulo: 'x', dias_desde_etapa: -3 });
+    expect(res.status).toBe(400);
+  });
+
+  it('H, C y M son válidos', async () => {
+    repos.iterProcesal.createTareaPlantilla.mockResolvedValue(TAREA);
+    for (const d of ['H', 'C', 'M']) {
+      const res = await request(app).post('/1/tareas').set('Authorization', adminToken()).send({ titulo: 'x', dias_habiles: d, dias_desde_etapa: 5 });
+      expect(res.status).toBe(201);
+    }
   });
 
   it('returns 400 when titulo missing', async () => {

@@ -17,7 +17,8 @@ async function handler(req, res, next) {
     // Sin id_expediente puntual (p.ej. Tareas/Kanban pidiendo "todo lo mio"):
     // un abogado que no ve todos los expedientes queda acotado a los suyos.
     if (!filters.id_expediente && !isClientOnly(req) && !puedeVerTodosLosExpedientes(req)) {
-      filters.id_expediente_in = await expedientes.findIdsByUsuario(Number(req.user.sub));
+      // Sus expedientes MAS las tareas que le asignaron a el (delegadas por un colega).
+      filters.alcance = { ids_expediente: await expedientes.findIdsByUsuario(Number(req.user.sub)), id_usuario: Number(req.user.sub) };
     }
     const [data, total] = await Promise.all([
       tareas.findAll({ ...filters, limit: Number(limit), offset: Number(offset) }),

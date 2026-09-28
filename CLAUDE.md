@@ -32,7 +32,7 @@ El reporte queda en `reports/reporte-de-pruebas.html` (+ `.md`); esa carpeta no 
 - **Nunca** ejecutar pruebas o scripts contra la base real (`root`, puerto 5432) ni contra S3 real. Las pruebas usan Postgres en memoria (Jest) o la base aislada `koop_e2e` (Playwright, backend en :4100, S3/correo/Rama Judicial simulados en `scripts/e2e-server.cjs`).
 - Para el E2E y el manual hace falta **Docker Desktop abierto** (contenedor `postgres-db`). Si sale `ECONNREFUSED 127.0.0.1:5432`, es eso.
 - El servidor de desarrollo del usuario **no recarga solo**: tras cambiar el backend, avísale que lo reinicie.
-- Roles reales: `admin`, `super_admin`, `abogado`, `socio`, `asociado`, `junior`, `paralegal`, `secretario`, `contador`, `cliente`, `emprendedor`.
+- Roles reales: `admin`, `super_admin`, `abogado`, `socio`, `asociado`, `junior`, `paralegal`, `secretario`, `contador`, `cliente` (`emprendedor` está desactivado).
 - Commits (los valida commitlint): título en minúscula, ≤ 72 caracteres, `tipo: descripción`; líneas del cuerpo ≤ 100. **Agrega archivos por nombre**, nunca `git add -A`/`.` (hay archivos sueltos del usuario: `scripts/_fix_seed_booleans.mjs`, `src/db/*.sqlbook`, `src/db/data.sql.txt`).
 - CI: GitHub Actions corre `npm run test:all` en cada push y pull request.
 - Los flujos de negocio están documentados (con diagramas) en `README.md`; si cambias uno, actualiza su sección.

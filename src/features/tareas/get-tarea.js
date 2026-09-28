@@ -1,6 +1,6 @@
 'use strict';
 const { authenticate } = require('../../middleware/auth');
-const { isClientOnly, assertOwnCliente, assertOwnExpediente } = require('../../middleware/clientScope');
+const { isClientOnly, assertOwnCliente, assertTareaEquipo } = require('../../middleware/clientScope');
 const AppError = require('../../errors/AppError');
 const { tareas, expedientes } = require('../../repositories');
 
@@ -13,7 +13,7 @@ async function handler(req, res, next) {
       if (!assertOwnCliente(req, res, exp?.id_cliente)) return;
     } else {
       const exp = await expedientes.findById(row.id_expediente);
-      if (!assertOwnExpediente(req, res, exp?.id_usuario)) return;
+      if (!assertTareaEquipo(req, res, row, exp)) return;
     }
     res.json(row);
   } catch (err) { next(err); }

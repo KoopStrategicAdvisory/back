@@ -1,10 +1,10 @@
 'use strict';
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
-const { assertOwnExpediente } = require('../../middleware/clientScope');
+const { assertOwnExpediente, tieneRolDeEquipo } = require('../../middleware/clientScope');
 const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
-const { expedientes } = require('../../repositories');
+const { expedientes, users } = require('../../repositories');
 const { getDb } = require('../../db/client');
 const { renamePrefix, documentoPrefix } = require('../../services/s3');
 
@@ -16,6 +16,7 @@ const { renamePrefix, documentoPrefix } = require('../../services/s3');
 const rules = [
   body('contraparte').optional({ checkFalsy: true }).trim().isLength({ max: 255 })
     .withMessage('La contraparte no puede superar los 255 caracteres.'),
+  body('id_usuario').optional().isInt({ min: 1 }).withMessage('El abogado responsable no es válido.'),
   body('correo_juzgado').optional({ checkFalsy: true }).trim().isEmail()
     .withMessage('El correo del juzgado/entidad no es válido.'),
   body('direccion_juzgado').optional({ checkFalsy: true }).trim().isLength({ max: 255 })
@@ -28,6 +29,19 @@ async function handler(req, res, next) {
     const before = await expedientes.findById(id);
     if (!before) throw new AppError(404, 'Expediente no encontrado.');
     if (!assertOwnExpediente(req, res, before.id_usuario)) return;
+
+    // Cambiar el abogado responsable: solo quien supervisa (admin o socio) y solo a
+    // alguien del equipo. Antes el responsable quedaba fijo para siempre en quien
+    // creo el expediente (una secretaria, un abogado que se fue...).
+    if (req.body.id_usuario !== undefined && Number(req.body.id_usuario) !== Number(before.id_usuario)) {
+      const roles = (req.user.roles || []).map((r) => String(r).toLowerCase());
+      if (!roles.some((r) => ['admin', 'super_admin', 'socio'].includes(r))) {
+        throw new AppError(403, 'Solo un administrador o un socio puede cambiar el abogado responsable.');
+      }
+      const nuevo = await users.findById(Number(req.body.id_usuario));
+      if (!nuevo || nuevo.active === false) throw new AppError(400, 'La persona elegida no existe o está desactivada.');
+      if (!tieneRolDeEquipo(nuevo.roles)) throw new AppError(400, 'El responsable tiene que ser alguien del equipo, no un cliente.');
+    }
     const row = await expedientes.update(id, req.body, req.user.sub);
     if (!row) throw new AppError(404, 'Expediente no encontrado.');
 

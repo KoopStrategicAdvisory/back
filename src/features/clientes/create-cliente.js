@@ -8,7 +8,7 @@ const rules = [
   body('nombre').trim().notEmpty().withMessage('El nombre es requerido.'),
   body('tipo_persona').optional().isIn(['NATURAL', 'JURIDICA']),
   body('email').optional().isEmail().normalizeEmail(),
-  body('tipo_documento').optional().notEmpty(),
+  body('tipo_documento').optional({ nullable: true }).isIn(['CC', 'CE', 'PA', 'NIT', 'TI', 'RC']).withMessage('El tipo de documento debe ser CC, CE, PA, NIT, TI o RC.'),
   body('numero_documento').optional().notEmpty(),
 ];
 

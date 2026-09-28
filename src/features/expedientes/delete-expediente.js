@@ -3,7 +3,6 @@ const { authenticate, requireRoles } = require('../../middleware/auth');
 const { assertOwnExpediente } = require('../../middleware/clientScope');
 const AppError = require('../../errors/AppError');
 const { expedientes } = require('../../repositories');
-const { deletePrefix, documentoPrefix } = require('../../services/s3');
 
 async function handler(req, res, next) {
   try {
@@ -15,7 +14,10 @@ async function handler(req, res, next) {
     if (!assertOwnExpediente(req, res, existing.id_usuario)) return;
     const row = await expedientes.softDelete(id, req.user.sub);
     if (!row) throw new AppError(404, 'Expediente no encontrado.');
-    // Borra en S3 todos los documentos del expediente (misma key-prefix que usa
+    // (Nota) Los archivos de S3 NO se borran: eliminar un expediente solo lo marca
+    // inactivo, igual que en la base de datos, para poder recuperarlo. Antes se purgaba
+    // la carpeta completa de S3 sin vuelta atras: un clic equivocado destruia evidencia.
+    // Historial (ya no aplica): borraba en S3 todos los documentos del expediente (misma key-prefix que usa
     // upload-documento.js: documentos/<numero_de_expediente>/) para que eliminar
     // un expediente desde la app tambien lo deje limpio en S3 — antes solo se
     // marcaba inactivo y los archivos quedaban huerfanos, visibles unicamente
@@ -25,12 +27,6 @@ async function handler(req, res, next) {
     // intenta el prefijo viejo basado en id (documentos/expediente-<id>/) por
     // si quedo algun documento subido antes de que la carpeta pasara a usar
     // el numero de expediente real.
-    try {
-      await deletePrefix({ prefix: `${documentoPrefix(existing.numero_de_expediente)}/` });
-      await deletePrefix({ prefix: `documentos/expediente-${id}/` });
-    } catch (e) {
-      console.error('[EXPEDIENTES] no se pudo limpiar S3 para expediente', id, ':', e.message);
-    }
     res.status(204).send();
   } catch (err) { next(err); }
 }

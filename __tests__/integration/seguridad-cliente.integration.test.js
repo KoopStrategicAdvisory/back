@@ -283,3 +283,70 @@ describe('notificaciones: listas acotadas a los expedientes propios', () => {
     expect(mias.every((n) => Number(n.id_expediente) === expedienteId)).toBe(true);
   });
 });
+
+// ─── Delegar tareas ────────────────────────────────────────────────────────
+
+describe('tareas.findAll con alcance: mis expedientes + lo que me asignaron', () => {
+  let tareaPropia, tareaDelegada, tareaAjena;
+
+  beforeAll(async () => {
+    // expedienteId es de abogadoId; expedienteOtroId es de otroId.
+    tareaPropia = Number((await tareas.create({ titulo: 'Propia', id_expediente: expedienteId, id_estado_tarea: estadoPendienteId }, abogadoId)).id);
+    tareaDelegada = Number((await tareas.create({
+      titulo: 'Delegada por el colega', id_expediente: expedienteOtroId, id_estado_tarea: estadoPendienteId, id_usuario_asignado: abogadoId,
+    }, otroId)).id);
+    tareaAjena = Number((await tareas.create({ titulo: 'Ajena', id_expediente: expedienteOtroId, id_estado_tarea: estadoPendienteId }, otroId)).id);
+  });
+
+  test('ve las de sus expedientes y la que le delegaron, pero no las ajenas', async () => {
+    const alcance = { ids_expediente: [expedienteId], id_usuario: abogadoId };
+    const ids = (await tareas.findAll({ alcance, limit: 500 })).map((t) => Number(t.id));
+    expect(ids).toEqual(expect.arrayContaining([tareaPropia, tareaDelegada]));
+    expect(ids).not.toContain(tareaAjena);
+  });
+
+  test('el total (count) usa los mismos filtros que la lista', async () => {
+    const alcance = { ids_expediente: [expedienteId], id_usuario: abogadoId };
+    const lista = await tareas.findAll({ alcance, limit: 500 });
+    expect(await tareas.count({ alcance })).toBe(lista.length);
+    // y con un filtro de estado también
+    expect(await tareas.count({ alcance, id_estado_tarea: estadoPendienteId })).toBe(
+      (await tareas.findAll({ alcance, id_estado_tarea: estadoPendienteId, limit: 500 })).length,
+    );
+  });
+
+  test('sin ser dueño de ningún expediente, solo ve lo que le asignaron', async () => {
+    const ids = (await tareas.findAll({ alcance: { ids_expediente: [], id_usuario: abogadoId }, limit: 500 })).map((t) => Number(t.id));
+    expect(ids).toContain(tareaDelegada);
+    expect(ids).not.toContain(tareaPropia);
+  });
+});
+
+// ─── Audiencias: la hora escrita es hora de Colombia ───────────────────────
+
+describe('audiencias.fecha_programada: una hora sin zona es hora de Colombia', () => {
+  test('09:00 escrito en el formulario queda como 14:00 UTC (no 09:00 UTC = 4 a. m. en Colombia)', async () => {
+    const a = await audiencias.create({
+      id_expediente: expedienteId, tipo_audiencia: 'Hora Colombia', fecha_programada: '2027-06-10T09:00:00',
+    }, abogadoId);
+    expect(new Date(a.fecha_programada).toISOString()).toBe('2027-06-10T14:00:00.000Z');
+  });
+
+  test('al reprogramar con otra hora sin zona pasa lo mismo', async () => {
+    const a = await audiencias.create({ id_expediente: expedienteId, tipo_audiencia: 'Reprogramar', fecha_programada: '2027-06-10T09:00:00' }, abogadoId);
+    const r = await audiencias.update(a.id, { fecha_programada: '2027-06-11T16:30' }, abogadoId);
+    expect(new Date(r.fecha_programada).toISOString()).toBe('2027-06-11T21:30:00.000Z');
+  });
+
+  test('un instante con zona (como manda un ISO con Z) se guarda tal cual', async () => {
+    const a = await audiencias.create({ id_expediente: expedienteId, tipo_audiencia: 'Con zona', fecha_programada: '2027-06-10T14:00:00.000Z' }, abogadoId);
+    expect(new Date(a.fecha_programada).toISOString()).toBe('2027-06-10T14:00:00.000Z');
+  });
+
+  test('la próxima fecha sigue la misma regla', async () => {
+    const a = await audiencias.create({
+      id_expediente: expedienteId, tipo_audiencia: 'Con proxima', fecha_programada: '2027-06-10T09:00:00', proxima_fecha: '2027-07-01T08:00:00',
+    }, abogadoId);
+    expect(new Date(a.proxima_fecha).toISOString()).toBe('2027-07-01T13:00:00.000Z');
+  });
+});

@@ -11,6 +11,7 @@ jest.mock('../../src/repositories', () => ({
     update:     jest.fn(),
     softDelete: jest.fn(),
   },
+  expedientes: { count: jest.fn() },
 }));
 
 const request = require('supertest');
@@ -135,6 +136,8 @@ describe('PUT /clientes/:id', () => {
 });
 
 describe('DELETE /clientes/:id', () => {
+  beforeEach(() => { repos.expedientes.count.mockResolvedValue(0); });
+
   it('returns 204 on successful delete', async () => {
     repos.clientes.softDelete.mockResolvedValue({ id: 1 });
 
@@ -192,5 +195,45 @@ describe('Privacidad: un cliente del portal no ve a los demás clientes', () => 
     repos.clientes.findById.mockResolvedValue(CLIENT);
     const res = await request(app).get('/1').set('Authorization', lawyerToken({ roles: [] }));
     expect(res.status).toBe(403);
+  });
+});
+
+describe('GET /clientes: más de 50 clientes', () => {
+  it('acepta un limit de hasta 1000 (la pantalla y los selectores piden todos)', async () => {
+    repos.clientes.findAll.mockResolvedValue([]);
+    repos.clientes.count.mockResolvedValue(0);
+    await request(app).get('/?limit=1000').set('Authorization', adminToken());
+    expect(repos.clientes.findAll).toHaveBeenCalledWith(expect.objectContaining({ limit: 1000 }));
+  });
+
+  it('un limit absurdo se acota a 1000 y uno no numérico vuelve a 50', async () => {
+    repos.clientes.findAll.mockResolvedValue([]);
+    repos.clientes.count.mockResolvedValue(0);
+    await request(app).get('/?limit=99999999').set('Authorization', adminToken());
+    await request(app).get('/?limit=xyz').set('Authorization', adminToken());
+    expect(repos.clientes.findAll).toHaveBeenNthCalledWith(1, expect.objectContaining({ limit: 1000 }));
+    expect(repos.clientes.findAll).toHaveBeenNthCalledWith(2, expect.objectContaining({ limit: 50 }));
+  });
+});
+
+describe('DELETE /clientes/:id: no se elimina a quien tiene casos ni lo hace cualquiera', () => {
+  it('con expedientes activos → 409 y no se elimina', async () => {
+    repos.expedientes.count.mockResolvedValue(2);
+    const res = await request(app).delete('/1').set('Authorization', adminToken());
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/2 expedientes activos/);
+    expect(repos.clientes.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('con un solo expediente el mensaje va en singular', async () => {
+    repos.expedientes.count.mockResolvedValue(1);
+    const res = await request(app).delete('/1').set('Authorization', adminToken());
+    expect(res.body.message).toMatch(/1 expediente activo./);
+  });
+
+  it('un abogado puede crear y editar clientes pero no eliminarlos → 403', async () => {
+    const res = await request(app).delete('/1').set('Authorization', lawyerToken());
+    expect(res.status).toBe(403);
+    expect(repos.clientes.softDelete).not.toHaveBeenCalled();
   });
 });

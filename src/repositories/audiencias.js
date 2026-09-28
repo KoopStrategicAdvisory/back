@@ -1,5 +1,6 @@
 'use strict';
 const { getDb, withUser } = require('../db/client');
+const { aHoraColombia } = require('../utils/fechas');
 
 const BASE_SELECT = `
   SELECT a.*,
@@ -57,7 +58,8 @@ async function create(data, userId) {
       data.id_expediente,
       data.id_expediente_etapa ?? null,
       data.tipo_audiencia ?? null,
-      data.fecha_programada ?? null,
+      // Una hora escrita sin zona es hora de Colombia (ver utils/fechas.js).
+      aHoraColombia(data.fecha_programada) ?? null,
       data.modalidad ?? null,
       data.enlace_virtual ?? null,
       data.juzgado_o_autoridad ?? null,
@@ -66,7 +68,7 @@ async function create(data, userId) {
       data.id_usuario_responsable ?? userId,
       data.estado ?? null,
       data.resultado ?? null,
-      data.proxima_fecha ?? null,
+      aHoraColombia(data.proxima_fecha) ?? null,
       data.id_acta_documento ?? null,
       data.observaciones ?? null,
     ]);
@@ -84,7 +86,7 @@ async function update(id, data, userId) {
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
     const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
-    const vals = entries.map(([, v]) => v);
+    const vals = entries.map(([k, v]) => (k === 'fecha_programada' || k === 'proxima_fecha' ? aHoraColombia(v) : v));
     const { rows } = await tx.query(
       `UPDATE audiencias SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]

@@ -159,7 +159,7 @@ describe('PUT /documentos/:id', () => {
 });
 
 describe('DELETE /documentos/:id', () => {
-  it('returns 204 y borra también el archivo en S3', async () => {
+  it('returns 204 y CONSERVA el archivo en S3 (eliminar es reversible)', async () => {
     repos.documentos.findById.mockResolvedValue({ id: 1, id_expediente: 4, url_storage: 'documentos/KOOP-2026-4/1-demanda.pdf' });
     repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 1 });
     repos.documentos.softDelete.mockResolvedValue({ id: 1 });
@@ -167,7 +167,9 @@ describe('DELETE /documentos/:id', () => {
     const res = await request(app).delete('/1').set('Authorization', adminToken());
 
     expect(res.status).toBe(204);
-    expect(s3.deleteObject).toHaveBeenCalledWith({ key: 'documentos/KOOP-2026-4/1-demanda.pdf' });
+    expect(repos.documentos.softDelete).toHaveBeenCalled();
+    // Regresión: antes se destruía el archivo real en S3 sin vuelta atrás.
+    expect(s3.deleteObject).not.toHaveBeenCalled();
   });
 
   it('returns 404 when not found', async () => {
@@ -177,14 +179,14 @@ describe('DELETE /documentos/:id', () => {
     expect(s3.deleteObject).not.toHaveBeenCalled();
   });
 
-  it('si S3 falla, el documento NO se marca como borrado (mejor uno de más que uno huérfano)', async () => {
+  it('eliminar sigue funcionando aunque S3 esté caído (ya no depende de S3)', async () => {
     repos.documentos.findById.mockResolvedValue({ id: 1, id_expediente: 4, url_storage: 'documentos/x/1-a.pdf' });
     repos.expedientes.findById.mockResolvedValue({ id: 4, id_usuario: 1 });
+    repos.documentos.softDelete.mockResolvedValue({ id: 1 });
     s3.deleteObject.mockRejectedValue(new Error('S3 caído'));
 
     const res = await request(app).delete('/1').set('Authorization', adminToken());
 
-    expect(res.status).toBe(500);
-    expect(repos.documentos.softDelete).not.toHaveBeenCalled();
+    expect(res.status).toBe(204);
   });
 });

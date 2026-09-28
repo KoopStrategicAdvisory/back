@@ -23,7 +23,8 @@ const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/notificaciones'));
 
-const NOTIFICACION = { id: 1, id_expediente: 3, fecha_notificacion: '2026-02-01', descripcion: 'Citación a audiencia' };
+const NOTIFICACION = { id: 1, id_expediente: 3, id_tipo_notificacion: 1, id_medio_notificacion: 1, descripcion: 'Citación a audiencia' };
+const DATOS_MINIMOS = { id_expediente: 3, id_tipo_notificacion: 1, id_medio_notificacion: 1 };
 // Expediente 3 es del abogado 2 (lawyerToken); el 4 es de otro abogado.
 const EXP_MIO = { id: 3, id_usuario: 2, id_cliente: 7 };
 const EXP_AJENO = { id: 4, id_usuario: 99, id_cliente: 8 };
@@ -150,7 +151,7 @@ describe('POST /notificaciones', () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', lawyerToken())
-      .send({ id_expediente: 3, fecha_notificacion: '2026-02-01' });
+      .send(DATOS_MINIMOS);
 
     expect(res.status).toBe(201);
   });
@@ -159,25 +160,38 @@ describe('POST /notificaciones', () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', adminToken())
-      .send({ fecha_notificacion: '2026-02-01' });
+      .send({ id_tipo_notificacion: 1, id_medio_notificacion: 1 });
 
     expect(res.status).toBe(400);
   });
 
-  it('returns 400 when fecha_notificacion missing', async () => {
-    const res = await request(app)
-      .post('/')
-      .set('Authorization', adminToken())
-      .send({ id_expediente: 3 });
+  it('sin tipo o sin medio de notificación → 400 (antes llegaba a la base y salía 500)', async () => {
+    for (const falta of ['id_tipo_notificacion', 'id_medio_notificacion']) {
+      const datos = { ...DATOS_MINIMOS };
+      delete datos[falta];
+      const res = await request(app).post('/').set('Authorization', adminToken()).send(datos);
+      expect(res.status).toBe(400);
+    }
+    expect(repos.notificaciones.create).not.toHaveBeenCalled();
+  });
 
+  it('una fecha de vencimiento mal escrita → 400', async () => {
+    const res = await request(app).post('/').set('Authorization', adminToken()).send({ ...DATOS_MINIMOS, fecha_vencimiento: 'mañana' });
     expect(res.status).toBe(400);
+  });
+
+  it('con fechas válidas → 201', async () => {
+    repos.notificaciones.create.mockResolvedValue(NOTIFICACION);
+    const res = await request(app).post('/').set('Authorization', adminToken())
+      .send({ ...DATOS_MINIMOS, fecha_realizacion: '2026-02-01', fecha_surtimiento: '2026-02-04', fecha_vencimiento: '2026-02-20' });
+    expect(res.status).toBe(201);
   });
 
   it('returns 403 when client tries to create', async () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', clientToken())
-      .send({ id_expediente: 3, fecha_notificacion: '2026-02-01' });
+      .send(DATOS_MINIMOS);
 
     expect(res.status).toBe(403);
   });
@@ -186,7 +200,7 @@ describe('POST /notificaciones', () => {
     const res = await request(app)
       .post('/')
       .set('Authorization', lawyerToken())
-      .send({ id_expediente: 4, fecha_notificacion: '2026-02-01' });
+      .send({ ...DATOS_MINIMOS, id_expediente: 4 });
 
     expect(res.status).toBe(404);
     expect(repos.notificaciones.create).not.toHaveBeenCalled();

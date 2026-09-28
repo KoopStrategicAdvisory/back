@@ -6,6 +6,7 @@ process.env.BCRYPT_SALT_ROUNDS  = '1';
 jest.mock('../../src/repositories', () => ({
   users: {
     findAll:    jest.fn(),
+    findEquipo: jest.fn(),
     findById:   jest.fn(),
     findByEmail: jest.fn(),
     create:     jest.fn(),
@@ -14,10 +15,11 @@ jest.mock('../../src/repositories', () => ({
     addRole:    jest.fn(),
     removeRole: jest.fn(),
   },
+  catalogos: { roles: { findById: jest.fn() } },
 }));
 
 const request = require('supertest');
-const { makeApp, adminToken, lawyerToken } = require('../helpers');
+const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
 const repos = require('../../src/repositories');
 
 const app = makeApp(require('../../src/features/users'));
@@ -167,6 +169,13 @@ describe('DELETE /users/:id', () => {
 });
 
 describe('POST /users/:id/roles', () => {
+  beforeEach(() => {
+    repos.catalogos.roles.findById.mockImplementation(async (id) => (
+      { 1: { id: 1, nombre: 'cliente', active: true }, 3: { id: 3, nombre: 'abogado', active: true },
+        10: { id: 10, nombre: 'super_admin', active: true }, 11: { id: 11, nombre: 'emprendedor', active: false } }[id] ?? null
+    ));
+  });
+
   it('returns 201 when role added', async () => {
     repos.users.addRole.mockResolvedValue({ id_usuario: 2, id_rol: 1 });
 
@@ -226,5 +235,99 @@ describe('DELETE /users/:id/roles/:rolId', () => {
 
     expect(res.status).toBe(403);
     expect(repos.users.removeRole).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /users/:id/roles: reglas del rol', () => {
+  beforeEach(() => {
+    repos.catalogos.roles.findById.mockImplementation(async (id) => (
+      { 3: { id: 3, nombre: 'abogado', active: true }, 10: { id: 10, nombre: 'super_admin', active: true },
+        11: { id: 11, nombre: 'emprendedor', active: false } }[id] ?? null
+    ));
+    repos.users.addRole.mockResolvedValue({ id_usuario: 2, id_rol: 3 });
+  });
+
+  it('un rol desactivado (emprendedor) no se puede asignar → 400', async () => {
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 11 });
+    expect(res.status).toBe(400);
+    expect(repos.users.addRole).not.toHaveBeenCalled();
+  });
+
+  it('un rol que no existe → 404', async () => {
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 99 });
+    expect(res.status).toBe(404);
+  });
+
+  it('un admin normal NO puede nombrar super_admin → 403', async () => {
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 10 });
+    expect(res.status).toBe(403);
+    expect(repos.users.addRole).not.toHaveBeenCalled();
+  });
+
+  it('un super_admin sí puede nombrar a otro super_admin', async () => {
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken({ roles: ['super_admin'] })).send({ id_rol: 10 });
+    expect(res.status).toBe(201);
+  });
+
+  it('un admin asigna un rol normal', async () => {
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 3 });
+    expect(res.status).toBe(201);
+  });
+});
+
+describe('GET /users: activos, desactivados y tope', () => {
+  it('por defecto solo activos, con 50 como tope de página', async () => {
+    repos.users.findAll.mockResolvedValue([]);
+    await request(app).get('/').set('Authorization', adminToken());
+    expect(repos.users.findAll).toHaveBeenCalledWith({ active: true, limit: 50, offset: 0 });
+  });
+
+  it('active=todos trae activos e inactivos (pantalla de administrar usuarios)', async () => {
+    repos.users.findAll.mockResolvedValue([]);
+    await request(app).get('/?active=todos&limit=1000').set('Authorization', adminToken());
+    expect(repos.users.findAll).toHaveBeenCalledWith({ active: null, limit: 1000, offset: 0 });
+  });
+
+  it('active=false trae solo los desactivados', async () => {
+    repos.users.findAll.mockResolvedValue([]);
+    await request(app).get('/?active=false').set('Authorization', adminToken());
+    expect(repos.users.findAll).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+  });
+
+  it('un limit absurdo o no numérico se acota', async () => {
+    repos.users.findAll.mockResolvedValue([]);
+    await request(app).get('/?limit=999999').set('Authorization', adminToken());
+    await request(app).get('/?limit=abc&offset=-5').set('Authorization', adminToken());
+    expect(repos.users.findAll).toHaveBeenNthCalledWith(1, expect.objectContaining({ limit: 1000 }));
+    expect(repos.users.findAll).toHaveBeenNthCalledWith(2, expect.objectContaining({ limit: 50, offset: 0 }));
+  });
+});
+
+describe('GET /users/equipo (para elegir a quién asignar una tarea)', () => {
+  it('un abogado (no admin) sí puede pedirlo', async () => {
+    repos.users.findEquipo.mockResolvedValue([{ id: 2, nombre: 'Luis', roles: [{ nombre: 'abogado' }] }]);
+    const res = await request(app).get('/equipo').set('Authorization', lawyerToken());
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    // pide solo los roles de equipo, nunca el de cliente
+    const rolesPedidos = repos.users.findEquipo.mock.calls[0][0];
+    expect(rolesPedidos).toContain('abogado');
+    expect(rolesPedidos).not.toContain('cliente');
+  });
+
+  it('un cliente del portal no puede → 403', async () => {
+    const res = await request(app).get('/equipo').set('Authorization', clientToken());
+    expect(res.status).toBe(403);
+    expect(repos.users.findEquipo).not.toHaveBeenCalled();
+  });
+
+  it('sin sesión → 401', async () => {
+    expect((await request(app).get('/equipo')).status).toBe(401);
+  });
+
+  it('no se confunde con el detalle de un usuario (/:id)', async () => {
+    repos.users.findEquipo.mockResolvedValue([]);
+    await request(app).get('/equipo').set('Authorization', lawyerToken());
+    expect(repos.users.findById).not.toHaveBeenCalled();
   });
 });

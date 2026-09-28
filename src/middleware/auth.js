@@ -28,7 +28,10 @@ function authenticate(req, res, next) {
 // nombres de roles en la base de datos.
 const ROLE_ALIASES = {
   admin:  ['admin', 'super_admin'],
-  lawyer: ['abogado', 'socio', 'asociado', 'junior', 'paralegal'],
+  // 'secretario' (secretaria de la firma: notificaciones, agenda, documentos) trabaja
+  // los expedientes como el resto del equipo operativo; en finanzas tiene su propia
+  // regla (ver features/financiero/_acceso.js).
+  lawyer: ['abogado', 'socio', 'asociado', 'junior', 'paralegal', 'secretario'],
 };
 
 function expandRole(role) {

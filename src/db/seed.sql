@@ -35,7 +35,7 @@ INSERT INTO roles (id, nombre, active, descripcion) VALUES
   (8, 'secretario', TRUE, 'Secretaría - notificaciones, agenda, documentos'),
   (9, 'contador', TRUE, 'Contador - acceso a honorarios, pagos y gastos'),
   (10, 'super_admin', TRUE, 'Administrador del sistema - configuración y permisos'),
-  (11, 'emprendedor', TRUE, 'Emprendedor / abogado independiente - usuario plan individual, sin estructura de firma');
+  (11, 'emprendedor', FALSE, 'Emprendedor / abogado independiente - usuario plan individual, sin estructura de firma');
 
 -- ------------------------------------------------------------------
 -- calidad_usuario  (10 filas)

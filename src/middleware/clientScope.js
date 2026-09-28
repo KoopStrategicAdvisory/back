@@ -52,9 +52,10 @@ function clienteIdOf(req) {
 // abogado responsable: admin/super_admin (supervision), socio (dueño de la
 // firma — hoy solo estaba anotado como comentario en seed.sql, nunca
 // implementado) y paralegal (apoyo transversal a cualquier expediente, no
-// suele ser responsable de ninguno). El resto del staff (abogado, asociado,
-// junior, secretario, contador, emprendedor) solo ve lo suyo.
-const VE_TODO_EXPEDIENTES_ROLES = new Set(['admin', 'super_admin', 'socio', 'paralegal']);
+// suele ser responsable de ninguno) y secretario (agenda, notificaciones y
+// documentos de todos los casos; nunca es abogado responsable). El resto del
+// staff (abogado, asociado, junior, contador) solo ve lo suyo.
+const VE_TODO_EXPEDIENTES_ROLES = new Set(['admin', 'super_admin', 'socio', 'paralegal', 'secretario']);
 
 function puedeVerTodosLosExpedientes(req) {
   const roles = Array.isArray(req.user?.roles) ? req.user.roles.map((r) => String(r).toLowerCase()) : [];
@@ -147,7 +148,20 @@ function assertOwnExpediente(req, res, idUsuarioResponsable) {
   return true;
 }
 
+// Acceso del EQUIPO a una tarea ya cargada: quien ve todo, el abogado responsable
+// del expediente, o la persona a la que se la asignaron (delegar: el socio le da
+// una tarea al asociado aunque el expediente sea del socio). Lo demas: 404.
+function assertTareaEquipo(req, res, tarea, expediente) {
+  if (puedeVerTodosLosExpedientes(req)) return true;
+  const yo = Number(req.user?.sub);
+  if (Number(expediente?.id_usuario) === yo || Number(tarea?.id_usuario_asignado) === yo) return true;
+  res.status(404).json({ message: 'No encontrado.' });
+  return false;
+}
+
 module.exports = {
+  STAFF_ROLES,
+  assertTareaEquipo,
   isClientOnly,
   esStaff,
   requireStaff,

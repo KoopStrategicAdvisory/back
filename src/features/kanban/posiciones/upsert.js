@@ -3,7 +3,7 @@ const { conAcceso, deCuerpo } = require('../_acceso');
 const { body } = require('express-validator');
 const { authenticate } = require('../../../middleware/auth');
 const validate = require('../../../middleware/validate');
-const { assertOwnExpediente } = require('../../../middleware/clientScope');
+const { assertTareaEquipo } = require('../../../middleware/clientScope');
 const { kanban, tareas, expedientes } = require('../../../repositories');
 
 const rules = [
@@ -24,7 +24,7 @@ async function handler(req, res, next) {
     if (req.body.id_tarea) {
       const tarea = await tareas.findById(Number(req.body.id_tarea));
       const exp = tarea ? await expedientes.findById(tarea.id_expediente) : null;
-      if (!exp || !assertOwnExpediente(req, res, exp.id_usuario)) {
+      if (!exp || !assertTareaEquipo(req, res, tarea, exp)) {
         if (!res.headersSent) res.status(404).json({ message: 'No encontrado.' });
         return;
       }

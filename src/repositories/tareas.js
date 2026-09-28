@@ -17,19 +17,27 @@ const BASE_SELECT = `
   LEFT JOIN expediente e    ON e.id  = t.id_expediente
 `;
 
-async function findAll({
-  active = true, id_expediente, id_expediente_etapa, id_expediente_in,
-  id_usuario_asignado, id_estado_tarea, vencidas,
-  fecha_desde, fecha_hasta,
-  limit = 20, offset = 0,
+// Filtros compartidos por findAll y count (antes count ignoraba varios: el total de la
+// lista no coincidia con lo que se listaba).
+//
+// `alcance` = { ids_expediente, id_usuario }: lo que puede ver quien NO ve todos los
+// expedientes = las tareas de sus expedientes MAS las que le asignaron a el, aunque
+// sean de un expediente de otro colega (delegar una tarea tiene que funcionar).
+function armarFiltros({
+  active = true, id_expediente, id_expediente_etapa, id_expediente_in, alcance,
+  id_usuario_asignado, id_estado_tarea, vencidas, fecha_desde, fecha_hasta,
 } = {}) {
-  const db = await getDb();
   const vals = [active];
   const conds = ['t.active = $1'];
-
   if (id_expediente)       { vals.push(id_expediente);       conds.push(`t.id_expediente = $${vals.length}`); }
   if (id_expediente_etapa) { vals.push(id_expediente_etapa); conds.push(`t.id_expediente_etapa = $${vals.length}`); }
   if (id_expediente_in)    { vals.push(id_expediente_in);    conds.push(`t.id_expediente = ANY($${vals.length}::bigint[])`); }
+  if (alcance) {
+    vals.push(alcance.ids_expediente ?? []);
+    const iIds = vals.length;
+    vals.push(alcance.id_usuario);
+    conds.push(`(t.id_expediente = ANY($${iIds}::bigint[]) OR t.id_usuario_asignado = $${vals.length})`);
+  }
   if (id_usuario_asignado) { vals.push(id_usuario_asignado); conds.push(`t.id_usuario_asignado = $${vals.length}`); }
   if (id_estado_tarea)     { vals.push(id_estado_tarea);     conds.push(`t.id_estado_tarea = $${vals.length}`); }
   if (fecha_desde)         { vals.push(fecha_desde);         conds.push(`t.fecha_limite >= $${vals.length}`); }
@@ -37,7 +45,12 @@ async function findAll({
   // "Vencida" solo tiene sentido para una tarea que sigue abierta: una tarea Completada o
   // Cancelada con fecha_limite pasada no es una tarea vencida pendiente de atender.
   if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }
+  return { vals, conds };
+}
 
+async function findAll({ limit = 20, offset = 0, ...filtros } = {}) {
+  const db = await getDb();
+  const { vals, conds } = armarFiltros(filtros);
   const { rows } = await db.query(
     `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY t.fecha_limite ASC NULLS LAST LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
     [...vals, limit, offset]
@@ -45,14 +58,9 @@ async function findAll({
   return rows;
 }
 
-async function count({ active = true, id_expediente, id_usuario_asignado, id_estado_tarea, vencidas } = {}) {
+async function count(filtros = {}) {
   const db = await getDb();
-  const vals = [active];
-  const conds = ['t.active = $1'];
-  if (id_expediente)       { vals.push(id_expediente);       conds.push(`t.id_expediente = $${vals.length}`); }
-  if (id_usuario_asignado) { vals.push(id_usuario_asignado); conds.push(`t.id_usuario_asignado = $${vals.length}`); }
-  if (id_estado_tarea)     { vals.push(id_estado_tarea);     conds.push(`t.id_estado_tarea = $${vals.length}`); }
-  if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }
+  const { vals, conds } = armarFiltros(filtros);
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS total FROM tareas t WHERE ${conds.join(' AND ')}`, vals
   );

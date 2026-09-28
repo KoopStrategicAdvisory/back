@@ -46,6 +46,8 @@ const OTRO_ABOGADO = 77;
 const otroAbogadoToken = () => lawyerToken({ sub: String(OTRO_ABOGADO) });
 const socioToken = () => lawyerToken({ roles: ['socio'] });
 const paralegalToken = () => lawyerToken({ roles: ['paralegal'] });
+const secretarioToken = () => lawyerToken({ roles: ['secretario'] });
+const contadorToken = () => lawyerToken({ roles: ['contador'] });
 const EXP_MIO = { id: 10, id_cliente: MI_CLIENTE, id_usuario: 2, numero_de_expediente: 'KOOP-2026-10' };
 const EXP_AJENO = { id: 20, id_cliente: OTRO_CLIENTE, id_usuario: OTRO_ABOGADO, numero_de_expediente: 'KOOP-2026-20' };
 const TAREA_MIA = { id: 1, id_expediente: EXP_MIO.id };
@@ -119,8 +121,8 @@ describe('Expedientes', () => {
     expect(res.body).not.toHaveProperty('numero_de_expediente');
   });
 
-  test('admin/socio/paralegal sí ven cualquiera', async () => {
-    for (const token of [adminToken(), socioToken(), paralegalToken()]) {
+  test('admin/socio/paralegal/secretario sí ven cualquiera', async () => {
+    for (const token of [adminToken(), socioToken(), paralegalToken(), secretarioToken()]) {
       expect((await request(expedientesApp).get('/20').set('Authorization', token)).status).toBe(200);
     }
   });
@@ -151,8 +153,8 @@ describe('Abogado responsable de un expediente (no ve/edita los de otro)', () =>
     expect(res.status).toBe(404);
   });
 
-  test('socio/paralegal sí ven la tarea de cualquier abogado', async () => {
-    for (const token of [socioToken(), paralegalToken()]) {
+  test('socio/paralegal/secretario sí ven la tarea de cualquier abogado', async () => {
+    for (const token of [socioToken(), paralegalToken(), secretarioToken()]) {
       expect((await request(tareasApp).get(`/${TAREA_AJENA.id}`).set('Authorization', token)).status).toBe(200);
     }
   });
@@ -302,5 +304,22 @@ describe('Agenda del calendario', () => {
     expect((await request(calendarioApp).post('/eventos').set('Authorization', miToken()).send({ tipo: 'reunion', titulo: 'x', fecha: '2027-01-10' })).status).toBe(403);
     expect((await request(calendarioApp).put('/eventos/1').set('Authorization', miToken()).send({ titulo: 'x' })).status).toBe(403);
     expect((await request(calendarioApp).delete('/eventos/1').set('Authorization', miToken())).status).toBe(403);
+  });
+});
+
+describe('Secretario y contador', () => {
+  test('el secretario ve todos los expedientes (agenda, notificaciones, documentos de todos los casos)', async () => {
+    expect((await request(expedientesApp).get(`/${EXP_AJENO.id}`).set('Authorization', secretarioToken())).status).toBe(200);
+  });
+
+  test('el secretario puede trabajar tareas (rol operativo), no solo mirarlas', async () => {
+    repos.tareas.update = jest.fn().mockResolvedValue(TAREA_AJENA);
+    const res = await request(tareasApp).put(`/${TAREA_AJENA.id}`).set('Authorization', secretarioToken()).send({ observaciones: 'x' });
+    expect(res.status).toBe(200);
+  });
+
+  test('el contador NO ve los expedientes de los abogados (sus pantallas son las de finanzas)', async () => {
+    const res = await request(expedientesApp).get(`/${EXP_AJENO.id}`).set('Authorization', contadorToken());
+    expect(res.status).toBe(404);
   });
 });

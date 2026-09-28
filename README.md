@@ -34,7 +34,7 @@ Todo se decide **en el servidor** (`src/middleware/clientScope.js`); esconder un
 |---|---|---|
 | Clientes (lista) | 403 | Todo el equipo |
 | Clientes (ficha) | Solo la suya | Todo el equipo |
-| Tareas, checklist, comentarios, adjuntos, Kanban | **403** (son trabajo interno) | Cada abogado, solo lo de sus expedientes |
+| Tareas, checklist, comentarios, adjuntos, Kanban | **403** (son trabajo interno) | Cada abogado, solo lo de sus expedientes **más las tareas que le asignaron** (delegar) |
 | Notificaciones judiciales (términos) | 403 | Cada abogado, solo las de sus expedientes |
 | Finanzas (honorarios, pagos, gastos, resumen) | 403 | Ver: admin, socio, contador y paralegal todo; el resto solo sus expedientes. Escribir: admin, socio, contador y abogado (el abogado solo en sus expedientes) |
 | Actuaciones | Solo las marcadas `visible_cliente` (por defecto **ocultas**) | Todas las de sus expedientes |
@@ -43,7 +43,19 @@ Todo se decide **en el servidor** (`src/middleware/clientScope.js`); esconder un
 | Documentos | Solo los marcados `visibilidad_cliente` | Todos los de sus expedientes |
 | Agenda | Sus audiencias y anuncios; **sin tareas** | La de sus expedientes |
 
-"Equipo" = quien tiene algún rol de staff (`esStaff`). Una cuenta **sin ningún rol** (registro sin activar) tampoco entra a lo interno. Ven todos los expedientes: `admin`, `super_admin`, `socio` y `paralegal` (`VE_TODO_EXPEDIENTES_ROLES`); el resto solo los suyos.
+"Equipo" = quien tiene algún rol de staff (`esStaff`). Una cuenta **sin ningún rol** (registro sin activar) tampoco entra a lo interno. Ven todos los expedientes: `admin`, `super_admin`, `socio`, `paralegal` y `secretario` (`VE_TODO_EXPEDIENTES_ROLES`); el resto solo los suyos. El `contador` no ve expedientes: su lugar es finanzas (pantalla pendiente).
+
+**Delegar tareas:** quien recibe una tarea (`id_usuario_asignado`) la ve aunque el expediente sea de un colega y puede cambiar solo `id_estado_tarea` y `observaciones`; el resto lo controla el abogado responsable. Para elegir a quién asignar hay un servicio propio, `GET /users/equipo` (cualquiera del equipo), porque `GET /users` es solo de administradores.
+
+**Roles:** `emprendedor` está desactivado (`roles.active = false`, migración `roles-emprendedor.sql`, una sola vez) y `POST /users/:id/roles` rechaza roles desactivados. Solo un `super_admin` puede asignar el rol `super_admin`.
+
+**Responsable de un expediente:** `PUT /expedientes/:id` acepta `id_usuario` solo de un admin o socio, y solo hacia alguien activo del equipo.
+
+**Eliminar conserva los archivos:** eliminar un expediente o documento solo lo marca inactivo; los archivos de S3 **no** se borran (antes se purgaban sin vuelta atrás).
+
+**Horas en hora de Colombia:** una fecha/hora **sin zona** (`2026-11-15T09:00:00`) se interpreta como hora de Colombia (UTC-5) al guardar audiencias (`src/utils/fechas.js`); si trae zona (`...Z`) se respeta. Antes se guardaba como UTC y aparecía 5 horas corrida.
+
+**Listas:** `GET /users?active=todos` incluye desactivados; `GET /users` y `GET /clientes` aceptan hasta `limit=1000` (antes las pantallas solo veían los primeros 50).
 
 **Kanban:** ver y mover tarjetas de un tablero exige ser su propietario, que sea público o haber sido invitado. Cambiar su estructura (renombrar, eliminar, columnas, invitar) solo lo hace el propietario (o un admin).
 

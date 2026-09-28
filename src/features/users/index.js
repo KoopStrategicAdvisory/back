@@ -4,6 +4,7 @@ const router  = express.Router();
 
 const slices = [
   require('./list-users'),
+  require('./list-equipo'),
   require('./list-prospectos'),
   require('./delete-prospecto'),
   require('./get-user'),

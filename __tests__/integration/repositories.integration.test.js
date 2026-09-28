@@ -140,6 +140,32 @@ describe('Repositorio users', () => {
     const u = await users.findById(Number(tmp.id));
     expect(u.active).toBe(false);
   });
+
+  test('findEquipo trae solo personas activas con rol de equipo (no clientes ni cuentas de servicio)', async () => {
+    const db = await getDb();
+    const hash = await bcrypt.hash('t', 1);
+    const { rows: [cli] } = await db.query(`INSERT INTO users (nombre, email, password_hash) VALUES ('Solo Cliente','solo-cliente-eq@t.com',$1) RETURNING id`, [hash]);
+    await db.query(`INSERT INTO roles (nombre) VALUES ('cliente') ON CONFLICT (nombre) DO NOTHING`);
+    await db.query(`INSERT INTO user_rol (id_usuario, id_rol) SELECT $1, id FROM roles WHERE nombre = 'cliente'`, [cli.id]);
+
+    const equipo = await users.findEquipo(['admin', 'abogado', 'socio']);
+    const correos = equipo.map((u) => u.email);
+    expect(correos).toEqual(expect.arrayContaining(['admin-int@test.com', 'lawyer-int@test.com']));
+    expect(correos).not.toContain('solo-cliente-eq@t.com');
+    expect(correos).not.toContain('tmp-del@t.com'); // desactivado
+    expect(equipo.find((u) => u.email === 'lawyer-int@test.com').roles.map((r) => r.nombre)).toContain('abogado');
+    expect(Object.keys(equipo[0]).sort()).toEqual(['email', 'id', 'nombre', 'roles']); // nada mas que lo necesario
+  });
+
+  test('findAll con active=null trae activos e inactivos; con false solo los inactivos', async () => {
+    const todos = await users.findAll({ active: null, limit: 1000 });
+    const inactivos = await users.findAll({ active: false, limit: 1000 });
+    expect(todos.some((u) => u.active === true)).toBe(true);
+    expect(todos.some((u) => u.email === 'tmp-del@t.com')).toBe(true);
+    expect(inactivos.length).toBeGreaterThanOrEqual(1);
+    expect(inactivos.every((u) => u.active === false)).toBe(true);
+    expect(todos.length).toBeGreaterThan(inactivos.length);
+  });
 });
 
 // ─── clientes ──────────────────────────────────────────────────────────────

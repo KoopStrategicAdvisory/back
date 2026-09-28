@@ -7,6 +7,7 @@ const { getDb, withUser } = require('../db/client');
 // descartar o editar desde ahí.
 const NO_ES_CUENTA_DE_SERVICIO = "u.email NOT LIKE '%@koop.internal'";
 
+// active: true | false | null (null = todos: activos e inactivos).
 async function findAll({ active = true, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const { rows } = await db.query(`
@@ -17,11 +18,27 @@ async function findAll({ active = true, limit = 50, offset = 0 } = {}) {
     FROM users u
     LEFT JOIN user_rol ur ON ur.id_usuario = u.id
     LEFT JOIN roles r     ON r.id = ur.id_rol
-    WHERE u.active = $1 AND ${NO_ES_CUENTA_DE_SERVICIO}
+    WHERE ($1::boolean IS NULL OR u.active = $1) AND ${NO_ES_CUENTA_DE_SERVICIO}
     GROUP BY u.id
     ORDER BY u.nombre
     LIMIT $2 OFFSET $3
   `, [active, limit, offset]);
+  return rows;
+}
+
+// Personas del equipo (con algun rol de staff), activas: lo que necesita un
+// selector de "Asignar a". Solo lo minimo; no es la administracion de usuarios.
+async function findEquipo(rolesEquipo) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT u.id, u.nombre, u.email, json_agg(json_build_object('id', r.id, 'nombre', r.nombre) ORDER BY r.nombre) AS roles
+    FROM users u
+    JOIN user_rol ur ON ur.id_usuario = u.id
+    JOIN roles r     ON r.id = ur.id_rol AND r.active = TRUE
+    WHERE u.active = TRUE AND ${NO_ES_CUENTA_DE_SERVICIO} AND LOWER(r.nombre) = ANY($1::text[])
+    GROUP BY u.id
+    ORDER BY u.nombre
+  `, [rolesEquipo]);
   return rows;
 }
 
@@ -284,7 +301,7 @@ async function getRoles(idUsuario) {
 }
 
 module.exports = {
-  findAll, findById, findByEmail, findByClienteId, setIdCliente, create, update, softDelete,
+  findAll, findEquipo, findById, findByEmail, findByClienteId, setIdCliente, create, update, softDelete,
   resetPendingRegistration, findPendientesSinCliente, hardDeletePendiente,
   updateLastLogin, incrementFailedAttempts, lockUntil, resetFailedAttempts,
   setPasswordReset, updatePassword, setEmailVerified,
