@@ -10,6 +10,8 @@ const validate = require('../../../middleware/validate');
 const rules = [
   body('nombre').optional().trim().notEmpty().withMessage('El nombre no puede quedar vacío.'),
   body('wip_limit').optional({ nullable: true }).isInt({ min: 1 }).withMessage('El límite debe ser un entero >= 1.'),
+  body('color').optional({ nullable: true }).matches(/^#[0-9A-Fa-f]{6}$/).withMessage('El color debe ser un código hexadecimal de 6 dígitos, ej: #00FFFF.'),
+  body('es_final').optional().isBoolean().withMessage('es_final debe ser verdadero o falso.'),
 ];
 
 async function handler(req, res, next) {

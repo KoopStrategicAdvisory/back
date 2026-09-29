@@ -186,14 +186,22 @@ flowchart TD
     Tareas["/admin/tareas"] --> Toggle{Selector de vista}
     Toggle -->|Lista| L[Tarjetas con filtro,<br/>búsqueda, color por estado real:<br/>pendiente/en curso/completada/<br/>vencida/cancelada/reasignada]
     Toggle -->|Tablero| K[Kanban embebido en la misma página]
-    K --> Auto["Tablero 'Mis tareas' se crea y<br/>autopobla solo la primera vez<br/>que cada usuario entra"]
+    K --> Auto["Tablero 'Mis tareas' se crea y<br/>autopobla solo la primera vez<br/>que cada usuario entra —<br/>incluida su columna final<br/>'Tareas realizadas' (cian neón)"]
     K --> Drag["Arrastrar tarjeta entre columnas<br/>(mouse-based, NO HTML5 drag nativo —<br/>el nativo resultó poco confiable con mouse real)"]
     Drag --> Sync[Actualiza el id_estado_tarea real<br/>de la tarea — no es solo visual]
+    K --> Confirmar["Tarjeta Completada: botón<br/>'Confirmar terminación'"]
+    Confirmar --> Final["Pasa a la columna es_final<br/>('Tareas realizadas'). El estado real<br/>NO cambia — sigue Completada,<br/>solo cambia dónde vive en el tablero"]
     K --> Click[Clic en tarjeta abre el mismo<br/>modal de edición que la Lista]
     L --> Click
 ```
 
 El color de cada tarjeta/columna sale directo del catálogo real de `estado_tarea` (no es un binario hecho/pendiente inventado). Tanto la Lista como el Tablero comparten el mismo hook de datos y el mismo modal de edición — no hay dos formularios distintos que puedan desincronizarse.
+
+Una columna se puede marcar `es_final` (hoy solo "Tareas realizadas", creada sola en todo tablero nuevo, y agregada sola —"backfill"— al primero que abra su dueño en un tablero más viejo que todavía no la tenga). Una columna así:
+- Solo lista lo confirmado **dentro del mes en curso** (`columna_kanban.es_final` + `tarea_kanban_position.fecha_movimiento`, filtrado en `kanban.findPosicionesByColumna`): lo de meses anteriores no se borra, solo deja de listarse ahí.
+- Queda **exenta de la reconciliación automática** (`KanbanBoard.jsx`): una tarjeta confirmada no vuelve sola a su columna por estado, aunque el estado real siga siendo Completada.
+
+Al crear o editar cualquier columna, su color es libre (`columna_kanban.color`, hex `#RRGGBB`) — no hay paleta fija, se elige con un selector de color en el formulario.
 
 ---
 

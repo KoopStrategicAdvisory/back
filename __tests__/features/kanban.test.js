@@ -211,6 +211,30 @@ describe('POST /kanban/tableros/:id/columnas', () => {
 
     expect(res.status).toBe(400);
   });
+
+  it('returns 201 with a valid hex color and es_final', async () => {
+    repos.kanban.createColumna.mockResolvedValue({ ...COLUMNA, color: '#00FFFF', es_final: true });
+
+    const res = await request(app)
+      .post('/tableros/1/columnas')
+      .set('Authorization', adminToken())
+      .send({ nombre: 'Tareas realizadas', color: '#00FFFF', es_final: true });
+
+    expect(res.status).toBe(201);
+    expect(repos.kanban.createColumna).toHaveBeenCalledWith(
+      expect.objectContaining({ color: '#00FFFF', es_final: true }),
+      '1'
+    );
+  });
+
+  it('returns 400 with an invalid color (not a 6-digit hex)', async () => {
+    const res = await request(app)
+      .post('/tableros/1/columnas')
+      .set('Authorization', adminToken())
+      .send({ nombre: 'Columna rara', color: 'cyan' });
+
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('PUT /kanban/columnas/:id', () => {
@@ -230,6 +254,14 @@ describe('PUT /kanban/columnas/:id', () => {
 
     const res = await request(app).put('/columnas/99').set('Authorization', adminToken()).send({});
     expect(res.status).toBe(404);
+  });
+
+  it('returns 400 with an invalid color on update', async () => {
+    const res = await request(app)
+      .put('/columnas/10')
+      .set('Authorization', adminToken())
+      .send({ color: 'no-es-un-hex' });
+    expect(res.status).toBe(400);
   });
 });
 

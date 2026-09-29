@@ -9,6 +9,8 @@ const rules = [
   body('nombre').trim().notEmpty().withMessage('El nombre es requerido.'),
   body('orden').optional().isInt({ min: 0 }).withMessage('El orden debe ser un entero >= 0.'),
   body('wip_limit').optional({ nullable: true }).isInt({ min: 1 }).withMessage('El límite debe ser un entero >= 1.'),
+  body('color').optional({ nullable: true }).matches(/^#[0-9A-Fa-f]{6}$/).withMessage('El color debe ser un código hexadecimal de 6 dígitos, ej: #00FFFF.'),
+  body('es_final').optional().isBoolean().withMessage('es_final debe ser verdadero o falso.'),
 ];
 
 async function handler(req, res, next) {
