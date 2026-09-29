@@ -30,6 +30,7 @@ const columnasTablerosRouter = express.Router({ mergeParams: true });
 mountSlices(columnasTablerosRouter, [
   require('./columnas/list'),
   require('./columnas/create'),
+  require('./columnas/reordenar'),
 ]);
 router.use('/tableros', columnasTablerosRouter);
 

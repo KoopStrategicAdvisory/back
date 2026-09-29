@@ -148,13 +148,20 @@ async function findColumnaById(id) {
 
 async function createColumna(data, userId) {
   return withUser(userId, async (tx) => {
+    // Sin `orden` explicito, va al final. Se cuentan tambien las columnas eliminadas:
+    // el indice unico (id_tablero, orden) las incluye y chocaria con un numero ya usado.
+    let orden = data.orden;
+    if (orden === undefined || orden === null) {
+      const { rows: [m] } = await tx.query('SELECT COALESCE(MAX(orden), -1) + 1 AS siguiente FROM columna_kanban WHERE id_tablero = $1', [data.id_tablero]);
+      orden = m.siguiente;
+    }
     const { rows } = await tx.query(`
       INSERT INTO columna_kanban
         (id_tablero, nombre, orden, color, wip_limit, es_inicial, es_final, regla_auto_mover)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
       RETURNING *
     `, [
-      data.id_tablero, data.nombre, data.orden,
+      data.id_tablero, data.nombre, orden,
       data.color ?? null, data.wip_limit ?? null,
       data.es_inicial ?? false, data.es_final ?? false, data.regla_auto_mover ?? null,
     ]);
@@ -175,6 +182,62 @@ async function updateColumna(id, data, userId) {
     );
     return rows[0] ?? null;
   });
+}
+
+// Reordena las columnas activas de un tablero segun la lista de ids recibida (el primero
+// queda de primero). Se hace en dos pasos dentro de una transaccion porque el indice unico
+// (id_tablero, orden) no deja intercambiar dos numeros en una sola actualizacion.
+async function reordenarColumnas(idTablero, idsEnOrden, userId) {
+  return withUser(userId, async (tx) => {
+    const { rows: actuales } = await tx.query(
+      'SELECT id, orden FROM columna_kanban WHERE id_tablero = $1 AND active = TRUE ORDER BY orden', [idTablero]
+    );
+    const idsActuales = actuales.map((r) => Number(r.id));
+    const pedidos = idsEnOrden.map(Number);
+    const mismoConjunto = pedidos.length === idsActuales.length
+      && new Set(pedidos).size === pedidos.length
+      && pedidos.every((id) => idsActuales.includes(id));
+    if (!mismoConjunto) return null;
+    // El indice unico (id_tablero, orden) no distingue activas de eliminadas, asi que
+    // los numeros de las columnas eliminadas siguen "ocupados" para siempre. Por eso NO
+    // se renumera a 0..n-1: se permutan los mismos numeros que ya tenian las columnas
+    // activas (los unicos que se sabe que no chocan con nada).
+    const ordenesActuales = actuales.map((r) => Number(r.orden));
+    // El punto de partida queda por encima de todos los numeros ya usados (tambien los de columnas eliminadas).
+    const { rows: [m] } = await tx.query('SELECT COALESCE(MAX(orden), 0) + 1 AS base FROM columna_kanban WHERE id_tablero = $1', [idTablero]);
+    const base = Number(m.base);
+    for (let i = 0; i < pedidos.length; i += 1) {
+      await tx.query('UPDATE columna_kanban SET orden = $1 WHERE id = $2', [base + i, pedidos[i]]);
+    }
+    for (let i = 0; i < pedidos.length; i += 1) {
+      await tx.query('UPDATE columna_kanban SET orden = $1 WHERE id = $2', [ordenesActuales[i], pedidos[i]]);
+    }
+    // Ojo: seguir usando `tx` (no `findColumnas`, que abre su propia conexión con
+    // getDb()) — dentro de una transacción PGlite solo admite una conexión a la vez,
+    // y una segunda se quedaba esperando a la primera para siempre (deadlock).
+    const { rows } = await tx.query(`
+      SELECT ck.*,
+             COALESCE(
+               json_agg(
+                 json_build_object('id', cke.id, 'id_estado_tarea', cke.id_estado_tarea, 'id_estado_etapa', cke.id_estado_etapa)
+               ) FILTER (WHERE cke.id IS NOT NULL), '[]'
+             ) AS estados_mapeados
+      FROM columna_kanban ck
+      LEFT JOIN columna_kanban_estado cke ON cke.id_columna = ck.id
+      WHERE ck.id_tablero = $1 AND ck.active = TRUE
+      GROUP BY ck.id
+      ORDER BY ck.orden
+    `, [idTablero]);
+    return rows;
+  });
+}
+
+async function contarPosicionesActivas(idColumna) {
+  const db = await getDb();
+  const { rows } = await db.query(
+    'SELECT COUNT(*)::int AS total FROM tarea_kanban_position WHERE id_columna = $1 AND active = TRUE', [idColumna]
+  );
+  return rows[0].total;
 }
 
 async function softDeleteColumna(id, userId) {
@@ -231,6 +294,18 @@ async function upsertPosicion(data, userId) {
     // esquema, asi que todo intento de crear/mover una tarjeta tiraba un
     // "constraint does not exist". El ON CONFLICT tiene que apuntar al indice
     // parcial por columnas+predicado, igual que con la plantilla de etapas.
+    //
+    // orden_vertical es NOT NULL: sin esta tarjeta al final de la columna, un
+    // llamado sin ese dato (p.ej. un E2E o una integracion que no lo calcula)
+    // tiraba un 500 en vez de simplemente ubicarla al final.
+    let ordenVertical = data.orden_vertical;
+    if (ordenVertical === undefined || ordenVertical === null) {
+      const { rows: [m] } = await tx.query(
+        'SELECT COALESCE(MAX(orden_vertical), -1) + 1 AS siguiente FROM tarea_kanban_position WHERE id_columna = $1 AND active = TRUE',
+        [data.id_columna]
+      );
+      ordenVertical = m.siguiente;
+    }
     const { rows } = await tx.query(`
       INSERT INTO tarea_kanban_position
         (id_tablero, id_columna, tipo_entidad, id_tarea, id_expediente_etapa,
@@ -244,7 +319,7 @@ async function upsertPosicion(data, userId) {
     `, [
       data.id_tablero, data.id_columna, data.tipo_entidad,
       data.id_tarea ?? null, data.id_expediente_etapa ?? null,
-      data.orden_vertical ?? null, userId,
+      ordenVertical, userId,
     ]);
     return rows[0];
   });
@@ -292,6 +367,7 @@ async function findTableroIdDeEstadoColumna(idEstadoColumna) {
 }
 
 module.exports = {
+  reordenarColumnas, contarPosicionesActivas,
   tieneAccesoTablero, findTableroIdDePosicion, findTableroIdDeEstadoColumna,
   findTableros, findTableroById, createTablero, updateTablero, softDeleteTablero,
   addUsuarioTablero, removeUsuarioTablero, findUsuariosTablero,

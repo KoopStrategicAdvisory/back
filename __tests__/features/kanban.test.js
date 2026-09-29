@@ -24,6 +24,8 @@ jest.mock('../../src/repositories', () => ({
     tieneAccesoTablero:     jest.fn(),
     findTableroIdDePosicion: jest.fn(),
     findTableroIdDeEstadoColumna: jest.fn(),
+    reordenarColumnas: jest.fn(),
+    contarPosicionesActivas: jest.fn(),
   },
   tareas:      { findById: jest.fn() },
   expedientes: { findById: jest.fn() },
@@ -201,11 +203,11 @@ describe('POST /kanban/tableros/:id/columnas', () => {
     );
   });
 
-  it('returns 400 when nombre or orden missing', async () => {
+  it('returns 400 when nombre is missing (orden ahora es opcional: va al final)', async () => {
     const res = await request(app)
       .post('/tableros/1/columnas')
       .set('Authorization', adminToken())
-      .send({ nombre: 'Test' });
+      .send({ orden: 1 });
 
     expect(res.status).toBe(400);
   });
@@ -388,5 +390,99 @@ describe('Kanban: mover tarjetas exige acceso al tablero', () => {
     const res = await request(app).delete('/posiciones/100').set('Authorization', lawyerToken());
     expect(res.status).toBe(404);
     expect(repos.kanban.removePosicion).not.toHaveBeenCalled();
+  });
+});
+
+// ── Gestionar tableros y columnas (eliminar, renombrar, ordenar) ─────────────
+
+describe('Kanban: eliminar y renombrar tableros', () => {
+  it('el propietario elimina un tablero de equipo', async () => {
+    repos.kanban.findTableroById.mockResolvedValue({ ...TABLERO, id_usuario_propietario: 1, tipo_ambito: 'firma' });
+    repos.kanban.softDeleteTablero.mockResolvedValue({ id: 1 });
+    const res = await request(app).delete('/tableros/1').set('Authorization', adminToken());
+    expect(res.status).toBe(204);
+  });
+
+  it('el tablero personal "Mis tareas" no se puede eliminar → 409 (se volvería a crear solo)', async () => {
+    repos.kanban.findTableroById.mockResolvedValue({ ...TABLERO, id_usuario_propietario: 1, tipo_ambito: 'personal' });
+    const res = await request(app).delete('/tableros/1').set('Authorization', adminToken());
+    expect(res.status).toBe(409);
+    expect(repos.kanban.softDeleteTablero).not.toHaveBeenCalled();
+  });
+
+  it('renombrar con nombre vacío → 400', async () => {
+    const res = await request(app).put('/tableros/1').set('Authorization', adminToken()).send({ nombre: '  ' });
+    expect(res.status).toBe(400);
+    expect(repos.kanban.updateTablero).not.toHaveBeenCalled();
+  });
+
+  it('renombrar y cambiar la descripción', async () => {
+    repos.kanban.updateTablero.mockResolvedValue({ ...TABLERO, nombre: 'Nuevo nombre' });
+    const res = await request(app).put('/tableros/1').set('Authorization', adminToken()).send({ nombre: 'Nuevo nombre', descripcion: 'x' });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('Kanban: columnas', () => {
+  it('una columna con tarjetas no se elimina → 409 con el número de tarjetas', async () => {
+    repos.kanban.contarPosicionesActivas.mockResolvedValue(3);
+    const res = await request(app).delete('/columnas/10').set('Authorization', adminToken());
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/3 tarjetas/);
+    expect(repos.kanban.softDeleteColumna).not.toHaveBeenCalled();
+  });
+
+  it('una columna vacía sí se elimina', async () => {
+    repos.kanban.contarPosicionesActivas.mockResolvedValue(0);
+    repos.kanban.softDeleteColumna.mockResolvedValue({ id: 10 });
+    const res = await request(app).delete('/columnas/10').set('Authorization', adminToken());
+    expect(res.status).toBe(204);
+  });
+
+  it('crear una columna sin indicar el orden es válido (va al final)', async () => {
+    repos.kanban.createColumna.mockResolvedValue({ id: 11, orden: 4 });
+    const res = await request(app).post('/tableros/1/columnas').set('Authorization', adminToken()).send({ nombre: 'Revisar con cliente' });
+    expect(res.status).toBe(201);
+    expect(repos.kanban.createColumna.mock.calls[0][0].orden).toBeUndefined();
+  });
+
+  it('el límite de tarjetas debe ser un entero >= 1', async () => {
+    for (const wip of [0, -2, 'abc']) {
+      const crear = await request(app).post('/tableros/1/columnas').set('Authorization', adminToken()).send({ nombre: 'X', wip_limit: wip });
+      const editar = await request(app).put('/columnas/10').set('Authorization', adminToken()).send({ wip_limit: wip });
+      expect(crear.status).toBe(400);
+      expect(editar.status).toBe(400);
+    }
+    expect(repos.kanban.createColumna).not.toHaveBeenCalled();
+  });
+
+  it('se puede quitar el límite (null) y renombrar', async () => {
+    repos.kanban.updateColumna.mockResolvedValue({ id: 10 });
+    expect((await request(app).put('/columnas/10').set('Authorization', adminToken()).send({ wip_limit: null, nombre: 'En revisión' })).status).toBe(200);
+  });
+
+  it('un nombre de columna vacío → 400', async () => {
+    expect((await request(app).put('/columnas/10').set('Authorization', adminToken()).send({ nombre: '' })).status).toBe(400);
+  });
+
+  it('reordenar: el propietario manda las columnas en su nuevo orden', async () => {
+    repos.kanban.reordenarColumnas.mockResolvedValue([{ id: 11 }, { id: 10 }]);
+    const res = await request(app).put('/tableros/1/columnas-orden').set('Authorization', adminToken()).send({ ids: [11, 10] });
+    expect(res.status).toBe(200);
+    expect(repos.kanban.reordenarColumnas).toHaveBeenCalledWith(1, [11, 10], '1');
+  });
+
+  it('reordenar con una lista que no corresponde a las columnas del tablero → 400', async () => {
+    repos.kanban.reordenarColumnas.mockResolvedValue(null);
+    const res = await request(app).put('/tableros/1/columnas-orden').set('Authorization', adminToken()).send({ ids: [99] });
+    expect(res.status).toBe(400);
+  });
+
+  it('reordenar sin lista → 400; y otro abogado que no es el dueño → 403', async () => {
+    expect((await request(app).put('/tableros/1/columnas-orden').set('Authorization', adminToken()).send({})).status).toBe(400);
+    repos.kanban.findTableroById.mockResolvedValue({ ...TABLERO, id_usuario_propietario: 1 });
+    const res = await request(app).put('/tableros/1/columnas-orden').set('Authorization', lawyerToken()).send({ ids: [10] });
+    expect(res.status).toBe(403);
+    expect(repos.kanban.reordenarColumnas).not.toHaveBeenCalled();
   });
 });

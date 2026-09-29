@@ -4,6 +4,11 @@ const { authenticate } = require('../../../middleware/auth');
 const AppError = require('../../../errors/AppError');
 const { kanban } = require('../../../repositories');
 
+const { body } = require('express-validator');
+const validate = require('../../../middleware/validate');
+
+const rules = [body('nombre').optional().trim().notEmpty().withMessage('El nombre no puede quedar vacío.')];
+
 async function handler(req, res, next) {
   try {
     const row = await kanban.updateTablero(Number(req.params.id), req.body, req.user.sub);
@@ -11,4 +16,4 @@ async function handler(req, res, next) {
     res.json(row);
   } catch (err) { next(err); }
 }
-module.exports = { method: 'PUT', path: '/:id', middleware: [authenticate, soloPropietario(deTablero)], handler };
+module.exports = { method: 'PUT', path: '/:id', middleware: [authenticate, soloPropietario(deTablero), ...rules, validate], handler };

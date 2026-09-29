@@ -173,6 +173,11 @@ async function softDelete(id, userId) {
     const { rows } = await tx.query(
       `UPDATE tareas SET active = FALSE, updated_at = now() WHERE id = $1 RETURNING id`, [id]
     );
+    // Sin esto la tarjeta quedaba en el tablero como "Tarea #id": contaba para el limite de la
+    // columna y no se podia abrir ni mover.
+    if (rows[0]) {
+      await tx.query('UPDATE tarea_kanban_position SET active = FALSE, updated_at = now() WHERE id_tarea = $1 AND active = TRUE', [id]);
+    }
     return rows[0] ?? null;
   });
 }

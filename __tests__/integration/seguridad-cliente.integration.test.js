@@ -350,3 +350,63 @@ describe('audiencias.fecha_programada: una hora sin zona es hora de Colombia', (
     expect(new Date(a.proxima_fecha).toISOString()).toBe('2027-07-01T13:00:00.000Z');
   });
 });
+
+// ─── Kanban: columnas y tarjetas ────────────────────────────────────────────
+
+describe('Kanban: gestionar columnas y tarjetas fantasma', () => {
+  let tablero;
+
+  beforeAll(async () => {
+    tablero = Number((await kanban.createTablero({ nombre: 'Gestion Int' }, abogadoId)).id);
+  });
+
+  test('sin indicar orden, la columna nueva va al final', async () => {
+    const a = await kanban.createColumna({ id_tablero: tablero, nombre: 'A' }, abogadoId);
+    const b = await kanban.createColumna({ id_tablero: tablero, nombre: 'B' }, abogadoId);
+    const c = await kanban.createColumna({ id_tablero: tablero, nombre: 'C' }, abogadoId);
+    expect([Number(a.orden), Number(b.orden), Number(c.orden)]).toEqual([0, 1, 2]);
+  });
+
+  test('tras eliminar una columna, crear otra sin orden no choca con el índice único', async () => {
+    const cols = await kanban.findColumnas(tablero);
+    await kanban.softDeleteColumna(cols[cols.length - 1].id, abogadoId); // elimina la de orden 2
+    const nueva = await kanban.createColumna({ id_tablero: tablero, nombre: 'D' }, abogadoId);
+    expect(Number(nueva.orden)).toBe(3); // no reutiliza el 2 (sigue ocupado por la eliminada)
+  });
+
+  test('reordenar intercambia columnas sin chocar y deja el orden pedido', async () => {
+    const antes = await kanban.findColumnas(tablero);
+    const ids = antes.map((c) => Number(c.id));
+    const ordenesActuales = antes.map((c) => Number(c.orden));
+    const nuevoOrden = [ids[1], ids[0], ...ids.slice(2)];
+    const despues = await kanban.reordenarColumnas(tablero, nuevoOrden, abogadoId);
+    expect(despues.map((c) => Number(c.id))).toEqual(nuevoOrden);
+    // No se renumera a 0..n-1 (chocaría con el número de una columna ya eliminada,
+    // que sigue "ocupado" para el índice único): se permutan los mismos números.
+    expect(despues.map((c) => Number(c.orden))).toEqual(ordenesActuales);
+  });
+
+  test('reordenar con ids que no son del tablero o incompletos devuelve null y no cambia nada', async () => {
+    const antes = (await kanban.findColumnas(tablero)).map((c) => Number(c.id));
+    expect(await kanban.reordenarColumnas(tablero, [antes[0]], abogadoId)).toBeNull();
+    expect(await kanban.reordenarColumnas(tablero, [...antes, 999999], abogadoId)).toBeNull();
+    expect(await kanban.reordenarColumnas(tablero, [antes[0], antes[0], ...antes.slice(2)], abogadoId)).toBeNull();
+    expect((await kanban.findColumnas(tablero)).map((c) => Number(c.id))).toEqual(antes);
+  });
+
+  test('contarPosicionesActivas cuenta solo las tarjetas vivas', async () => {
+    const cols = await kanban.findColumnas(tablero);
+    const t1 = Number((await tareas.create({ titulo: 'Tarjeta 1', id_expediente: expedienteId, id_estado_tarea: estadoPendienteId }, abogadoId)).id);
+    const t2 = Number((await tareas.create({ titulo: 'Tarjeta 2', id_expediente: expedienteId, id_estado_tarea: estadoPendienteId }, abogadoId)).id);
+    for (const t of [t1, t2]) {
+      await kanban.upsertPosicion({ id_tablero: tablero, id_columna: cols[0].id, tipo_entidad: 'tarea', id_tarea: t }, abogadoId);
+    }
+    expect(await kanban.contarPosicionesActivas(cols[0].id)).toBe(2);
+
+    // Regresión: eliminar la tarea dejaba su tarjeta fantasma en el tablero.
+    await tareas.softDelete(t1, abogadoId);
+    expect(await kanban.contarPosicionesActivas(cols[0].id)).toBe(1);
+    const tarjetas = await kanban.findPosicionesByColumna(cols[0].id);
+    expect(tarjetas.map((p) => Number(p.id_tarea))).toEqual([t2]);
+  });
+});

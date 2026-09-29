@@ -7,7 +7,8 @@ const { kanban } = require('../../../repositories');
 
 const rules = [
   body('nombre').trim().notEmpty().withMessage('El nombre es requerido.'),
-  body('orden').isInt({ min: 0 }).withMessage('El orden es requerido.'),
+  body('orden').optional().isInt({ min: 0 }).withMessage('El orden debe ser un entero >= 0.'),
+  body('wip_limit').optional({ nullable: true }).isInt({ min: 1 }).withMessage('El límite debe ser un entero >= 1.'),
 ];
 
 async function handler(req, res, next) {
