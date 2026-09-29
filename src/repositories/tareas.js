@@ -109,6 +109,21 @@ async function fechaCompletadoParaEstado(tx, idEstadoTarea) {
   return /^completada$/i.test(rows[0]?.nombre || '') ? new Date() : null;
 }
 
+// Deja constancia en la auditoria general de que esta tarea quedo completada
+// — quien y cuando — para el historial del expediente (ver
+// features/expedientes/list-actividad.js) y la auditoria de admin/super_admin
+// (ver features/auditoria). Se inserta con el mismo tx, nunca llamando a
+// auditoria.record() (abriria su propia transaccion y con PGlite se traba:
+// mismo motivo por el que expedientes.update hace su UPDATE de seguimiento
+// directo con tx.query en vez de pasar por otro repositorio).
+async function registrarCompletada(tx, tarea, userId, operacion) {
+  await tx.query(
+    `INSERT INTO auditoria (tabla, operacion, id_registro, id_usuario, datos_despues)
+     VALUES ('tareas', $4, $1, $2, $3)`,
+    [tarea.id, userId, JSON.stringify({ evento: 'completada', titulo: tarea.titulo, id_expediente: tarea.id_expediente }), operacion]
+  );
+}
+
 async function create(data, userId) {
   return withUser(userId, async (tx) => {
     const fechaCompletado = await fechaCompletadoParaEstado(tx, data.id_estado_tarea);
@@ -137,7 +152,9 @@ async function create(data, userId) {
       data.observaciones ?? null,
       fechaCompletado,
     ]);
-    return rows[0];
+    const tarea = rows[0];
+    if (fechaCompletado) await registrarCompletada(tx, tarea, userId, 'INSERT');
+    return tarea;
   });
 }
 
@@ -153,10 +170,18 @@ async function update(id, data, userId) {
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
+    const cambiaEstado = Object.prototype.hasOwnProperty.call(data, 'id_estado_tarea');
+    // Se necesita el valor ANTERIOR para saber si esto es una tarea que RECIEN
+    // queda completada (y no una que ya lo estaba, re-guardada sin cambios).
+    const previa = cambiaEstado
+      ? (await tx.query('SELECT fecha_completado FROM tareas WHERE id = $1', [id])).rows[0]
+      : null;
     const vals = entries.map(([, v]) => v);
     let extra = '';
-    if (Object.prototype.hasOwnProperty.call(data, 'id_estado_tarea')) {
-      vals.push(await fechaCompletadoParaEstado(tx, data.id_estado_tarea));
+    let fechaCompletado;
+    if (cambiaEstado) {
+      fechaCompletado = await fechaCompletadoParaEstado(tx, data.id_estado_tarea);
+      vals.push(fechaCompletado);
       extra = `, fecha_completado = $${vals.length}`;
     }
     const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
@@ -164,7 +189,11 @@ async function update(id, data, userId) {
       `UPDATE tareas SET ${sets}${extra}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]
     );
-    return rows[0] ?? null;
+    const tarea = rows[0] ?? null;
+    if (tarea && cambiaEstado && fechaCompletado && !previa?.fecha_completado) {
+      await registrarCompletada(tx, tarea, userId, 'UPDATE');
+    }
+    return tarea;
   });
 }
 

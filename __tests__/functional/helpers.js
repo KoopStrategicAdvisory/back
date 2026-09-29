@@ -35,6 +35,7 @@ function makeApp() {
   app.use('/api/financiero',     require(src('features/financiero')));
   app.use('/api/kanban',         require(src('features/kanban')));
   app.use('/api/colaboracion',   require(src('features/colaboracion')));
+  app.use('/api/auditoria',      require(src('features/auditoria')));
 
   app.use(require(src('middleware/error-handler')));
   return app;

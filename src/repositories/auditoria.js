@@ -2,25 +2,48 @@
 const { getDb, withUser } = require('../db/client');
 
 // Tabla append-only: no hay update/softDelete, solo registro y consulta.
+// Por ahora la unica tabla que deja rastro aqui es "tareas" (una tarea que
+// queda completada, ver repositories/tareas.js) — el JOIN de abajo queda
+// listo para cuando se sumen mas tipos de evento sin tener que rehacer nada.
+const JOIN_EXPEDIENTE = `LEFT JOIN tareas t ON a.tabla = 'tareas' AND t.id = a.id_registro`;
 
-async function findAll({ tabla, id_registro, id_usuario, limit = 50, offset = 0 } = {}) {
-  const db = await getDb();
+function condiciones({ tabla, id_registro, id_usuario, id_expediente, desde, hasta } = {}) {
   const vals = [];
   const conds = [];
-  if (tabla)       { vals.push(tabla);       conds.push(`tabla = $${vals.length}`); }
-  if (id_registro) { vals.push(id_registro); conds.push(`id_registro = $${vals.length}`); }
-  if (id_usuario)  { vals.push(id_usuario);  conds.push(`id_usuario = $${vals.length}`); }
-  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  if (tabla)         { vals.push(tabla);         conds.push(`a.tabla = $${vals.length}`); }
+  if (id_registro)   { vals.push(id_registro);   conds.push(`a.id_registro = $${vals.length}`); }
+  if (id_usuario)    { vals.push(id_usuario);    conds.push(`a.id_usuario = $${vals.length}`); }
+  if (id_expediente) { vals.push(id_expediente); conds.push(`t.id_expediente = $${vals.length}`); }
+  if (desde)          { vals.push(desde);          conds.push(`a.created_at >= $${vals.length}::date`); }
+  if (hasta)          { vals.push(hasta);          conds.push(`a.created_at < ($${vals.length}::date + 1)`); }
+  return { vals, where: conds.length ? `WHERE ${conds.join(' AND ')}` : '' };
+}
+
+async function findAll({ tabla, id_registro, id_usuario, id_expediente, desde, hasta, limit = 50, offset = 0 } = {}) {
+  const db = await getDb();
+  const { vals, where } = condiciones({ tabla, id_registro, id_usuario, id_expediente, desde, hasta });
   const { rows } = await db.query(
-    `SELECT a.*, u.nombre AS nombre_usuario
+    `SELECT a.*, u.nombre AS nombre_usuario, t.id_expediente, e.numero_de_expediente
      FROM auditoria a
      LEFT JOIN users u ON u.id = a.id_usuario
+     ${JOIN_EXPEDIENTE}
+     LEFT JOIN expediente e ON e.id = t.id_expediente
      ${where}
      ORDER BY a.created_at DESC
      LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
     [...vals, limit, offset]
   );
   return rows;
+}
+
+async function count({ tabla, id_registro, id_usuario, id_expediente, desde, hasta } = {}) {
+  const db = await getDb();
+  const { vals, where } = condiciones({ tabla, id_registro, id_usuario, id_expediente, desde, hasta });
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM auditoria a ${JOIN_EXPEDIENTE} ${where}`,
+    vals
+  );
+  return rows[0].n;
 }
 
 async function findById(id) {
@@ -49,4 +72,4 @@ async function record({ tabla, operacion, id_registro, datos_antes = null, datos
   });
 }
 
-module.exports = { findAll, findById, record };
+module.exports = { findAll, count, findById, record };

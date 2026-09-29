@@ -16,6 +16,7 @@ const slices = [
   require('./list-radicados-publicos'),
   require('./create-radicado-publico'),
   require('./delete-radicado-publico'),
+  require('./list-actividad'),
 ];
 
 for (const { method, path, middleware, handler } of slices)

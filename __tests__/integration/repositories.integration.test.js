@@ -22,6 +22,7 @@ const users      = require('../../src/repositories/users');
 const clientes   = require('../../src/repositories/clientes');
 const expedientes = require('../../src/repositories/expedientes');
 const tareas     = require('../../src/repositories/tareas');
+const auditoria  = require('../../src/repositories/auditoria');
 const audiencias = require('../../src/repositories/audiencias');
 const actuaciones = require('../../src/repositories/actuaciones');
 const documentos  = require('../../src/repositories/documentos');
@@ -342,6 +343,61 @@ describe('Repositorio tareas', () => {
       id_estado_tarea: estadoCompletadaId,
     }, lawyerId);
     expect(row.fecha_completado).not.toBeNull();
+  });
+
+  describe('auditoria: registro de tareas completadas', () => {
+    test('completar una tarea deja un registro con quien y cuando', async () => {
+      const t = await tareas.create({ titulo: 'Tarea a completar', id_expediente: expedienteId, id_estado_tarea: estadoPendienteId }, lawyerId);
+      await tareas.update(t.id, { id_estado_tarea: estadoCompletadaId }, adminId);
+      const rows = await auditoria.findAll({ tabla: 'tareas', id_registro: t.id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].operacion).toBe('UPDATE');
+      expect(String(rows[0].id_usuario)).toBe(String(adminId));
+      expect(rows[0].nombre_usuario).toBe('Admin Int');
+      expect(rows[0].datos_despues).toMatchObject({ evento: 'completada', titulo: 'Tarea a completar', id_expediente: expedienteId });
+      expect(rows[0].created_at).not.toBeNull();
+    });
+
+    test('crear una tarea ya completada tambien queda registrada', async () => {
+      const t = await tareas.create({ titulo: 'Nace completada', id_expediente: expedienteId, id_estado_tarea: estadoCompletadaId }, lawyerId);
+      const rows = await auditoria.findAll({ tabla: 'tareas', id_registro: t.id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].operacion).toBe('INSERT');
+    });
+
+    test('re-guardar una tarea ya completada (sin cambiar de estado real) no duplica el registro', async () => {
+      const t = await tareas.create({ titulo: 'Ya completada, se re-guarda', id_expediente: expedienteId, id_estado_tarea: estadoCompletadaId }, lawyerId);
+      await tareas.update(t.id, { id_estado_tarea: estadoCompletadaId }, lawyerId);
+      await tareas.update(t.id, { titulo: 'Ya completada, se re-guarda (editada)' }, lawyerId);
+      const rows = await auditoria.findAll({ tabla: 'tareas', id_registro: t.id });
+      expect(rows).toHaveLength(1);
+    });
+
+    test('completar, revertir y volver a completar deja dos registros (uno por cada transicion real)', async () => {
+      const t = await tareas.create({ titulo: 'Va y vuelve', id_expediente: expedienteId, id_estado_tarea: estadoPendienteId }, lawyerId);
+      await tareas.update(t.id, { id_estado_tarea: estadoCompletadaId }, lawyerId);
+      await tareas.update(t.id, { id_estado_tarea: estadoPendienteId }, lawyerId);
+      await tareas.update(t.id, { id_estado_tarea: estadoCompletadaId }, lawyerId);
+      const rows = await auditoria.findAll({ tabla: 'tareas', id_registro: t.id });
+      expect(rows).toHaveLength(2);
+    });
+
+    test('findAll filtra por expediente (join contra tareas) y count coincide', async () => {
+      const { rows: [otroExp] } = await (await getDb()).query(
+        `INSERT INTO expediente (id_usuario, numero_de_expediente, id_tipo_proc_subtipo_proc_tipo_pre) VALUES ($1,'INT-TAREA-EXP-2',$2) RETURNING id`,
+        [lawyerId, comboId]
+      );
+      const idOtroExp = Number(otroExp.id);
+      const propia = await tareas.create({ titulo: 'De este expediente', id_expediente: expedienteId, id_estado_tarea: estadoCompletadaId }, lawyerId);
+      const ajena  = await tareas.create({ titulo: 'De otro expediente', id_expediente: idOtroExp, id_estado_tarea: estadoCompletadaId }, lawyerId);
+
+      const propias = await auditoria.findAll({ id_expediente: expedienteId });
+      expect(propias.some((r) => Number(r.id_registro) === Number(propia.id))).toBe(true);
+      expect(propias.some((r) => Number(r.id_registro) === Number(ajena.id))).toBe(false);
+
+      const total = await auditoria.count({ id_expediente: expedienteId });
+      expect(total).toBe(propias.length);
+    });
   });
 
   test('createChecklistItem inserta item en tarea', async () => {
