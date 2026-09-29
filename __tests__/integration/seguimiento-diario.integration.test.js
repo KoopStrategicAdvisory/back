@@ -6,6 +6,7 @@ const client = require('../../src/db/client');
 const { configurar, agregar } = require('../../src/repositories/seguimientoDiario');
 const consultas = require('../../src/repositories/consultasExternas');
 const radicados = require('../../src/repositories/radicadosPublicos');
+const expedientes = require('../../src/repositories/expedientes');
 const request = require('supertest');
 const express = require('express');
 const { adminToken, clientToken } = require('../helpers');
@@ -22,7 +23,8 @@ beforeAll(async () => {
   await db.exec(`INSERT INTO tipo_proceso (id, nombre) VALUES (1, 'Civil');
     INSERT INTO subtipo_proceso (id, nombre) VALUES (1, 'General');
     INSERT INTO tipo_pretension (id, nombre) VALUES (1, 'General');
-    INSERT INTO tipo_proc_subtipo_proc_tipo_pre (id, id_tipo_proceso, id_subtipo_proceso, id_tipo_pretension) VALUES (1, 1, 1, 1);`);
+    INSERT INTO tipo_proc_subtipo_proc_tipo_pre (id, id_tipo_proceso, id_subtipo_proceso, id_tipo_pretension) VALUES (1, 1, 1, 1);
+    INSERT INTO estado_proceso (id, nombre) VALUES (1, 'Activo'), (2, 'Terminado por sentencia'), (3, 'Suspendido');`);
 }, 30000);
 afterAll(async () => { await db?.close(); });
 beforeEach(async () => {
@@ -139,6 +141,58 @@ test('API exige autorización y modalidad explícita válida', async () => {
   expect((await request(app).put(url).set('Authorization', adminToken()).send({})).status).toBe(400);
   expect((await request(app).put(url).set('Authorization', adminToken()).send({ modalidad: 'manual' })).status).toBe(200);
 });
+test('pasar el expediente a un estado terminal retira solo TODO su seguimiento activo', async () => {
+  await db.exec(`INSERT INTO users (id, nombre, email, password_hash) VALUES (9, 'Otro Usuario', 'otro@test.com', 'hash')`);
+  await configurar('1', 'automatica', '1'); // radicado 1: Rama Judicial
+  // Radicado 2 (SIUGJ) se activa directo por SQL: su número ('456') no coincide con el
+  // radicado del despacho ('123'), y configurar() exige esa coincidencia para activar
+  // cualquier modalidad (validación ajena a esta prueba, que solo necesita dos periodos abiertos).
+  await db.exec(`INSERT INTO seguimiento_diario (id_radicado_publico, modalidad, id_usuario) VALUES (2, 'manual', 1)`);
+  expect(await radicados.findAllActivos()).toHaveLength(2);
+
+  await expedientes.update('1', { id_estado_proceso: 2 /* Terminado por sentencia */ }, '9');
+
+  expect(await radicados.findAllActivos()).toHaveLength(0);
+  const cerrados = (await db.query(`SELECT hasta, id_usuario_retiro FROM seguimiento_diario WHERE id_radicado_publico IN (1,2)`)).rows;
+  expect(cerrados).toHaveLength(2);
+  for (const fila of cerrados) {
+    expect(fila.hasta).not.toBeNull();
+    expect(String(fila.id_usuario_retiro)).toBe('9'); // quien hizo el cambio de estado
+  }
+});
+
+test('pasar a un estado que NO es terminal (p.ej. Suspendido) no toca el seguimiento', async () => {
+  await configurar('1', 'manual', '1');
+  await expedientes.update('1', { id_estado_proceso: 3 /* Suspendido */ }, '1');
+  expect(await radicados.findAllActivos()).toHaveLength(1);
+});
+
+test('cambiar otro campo del expediente, sin tocar el estado, no retira nada', async () => {
+  await configurar('1', 'manual', '1');
+  await expedientes.update('1', { contraparte: 'Nueva contraparte' }, '1');
+  expect(await radicados.findAllActivos()).toHaveLength(1);
+});
+
+test('un expediente ya cerrado no se puede agregar a la consulta diaria', async () => {
+  await db.query('UPDATE expediente SET id_estado_proceso = 2 WHERE id = 1');
+  await expect(agregar({ id_expediente: '1', organismo: RAMA, modalidad: 'manual' }, '1'))
+    .rejects.toMatchObject({ status: 400 });
+  expect(await radicados.findAllActivos()).toHaveLength(0);
+});
+
+test('un radicado de un expediente ya cerrado no se puede reactivar, pero sí retirar', async () => {
+  await configurar('1', 'manual', '1'); // se activa mientras el caso sigue abierto
+  await db.query('UPDATE expediente SET id_estado_proceso = 2 WHERE id = 1'); // se cierra por fuera de update() (a mano, en SQL)
+  expect(await radicados.findAllActivos()).toHaveLength(1); // el cambio directo en SQL no pasa por el retiro automático
+
+  await expect(configurar('1', 'manual', '1')).rejects.toMatchObject({ status: 400 });
+  await expect(configurar('1', 'automatica', '1')).rejects.toMatchObject({ status: 400 });
+  expect(await radicados.findAllActivos()).toHaveLength(1); // los intentos fallidos no cambiaron nada
+
+  await configurar('1', null, '1'); // retirar siempre se permite
+  expect(await radicados.findAllActivos()).toHaveLength(0);
+});
+
 test('API completa: alta en cascada, registro canónico y descarga de PDF solo al completar', async () => {
   const app = express(); app.use(express.json());
   app.use('/', require('../../src/features/consultas-externas'));

@@ -262,6 +262,7 @@ El alta sigue este orden: **cliente → expediente identificado por su radicado 
 - La constancia PDF del día se habilita cuando todos los procesos tienen resultado. La API verifica también esa condición. Las correcciones se conservan y el PDF incluye la última versión de cada proceso.
 - Retirar detiene el seguimiento desde hoy sin borrar expediente ni constancias. Agregar nuevamente el mismo expediente/portal lo reincorpora sin duplicar filas activas.
 - Se eliminaron de la pantalla las secciones independientes de revisión puntual, directorio de portales y administración de lista.
+- Cuando un expediente pasa a un estado terminal (`Terminado por sentencia`, `Archivado`, `Ganado` o `Perdido`), `expedientes.update` cierra solo, en ese mismo momento, todos los períodos de seguimiento abiertos de sus radicados activos — igual que un retiro manual, sin borrar nada. Mientras el expediente siga en uno de esos estados, `agregar`/`configurar` rechazan agregarlo o reactivar su seguimiento (retirarlo sigue permitido siempre). `src/db/retirar-seguimiento-terminados.sql` aplica esto mismo, una sola vez, a los expedientes que ya estaban en un estado terminal antes de que existiera esta regla.
 
 `src/db/seguimiento-diario.sql` se aplica al iniciar. Crea una lista vacía; si existían altas implícitas de la versión anterior (sin usuario), las retira conservando el historial. Respeta las altas explícitas. La fecha de retiro es exclusiva y las fechas se calculan en Bogotá.
 

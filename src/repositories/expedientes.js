@@ -1,6 +1,14 @@
 'use strict';
 const { getDb, withUser } = require('../db/client');
 
+// Estados que cierran el caso de verdad (no "en pausa" como Suspendido o
+// Inactivo, sino un desenlace definitivo): al pasar a uno de estos, el
+// expediente se retira solo de la consulta diaria — igual que si alguien lo
+// hubiera retirado a mano desde Consultas (cierra el período de
+// seguimiento_diario, no borra nada; se puede volver a agregar despues si
+// hiciera falta). Nadie tiene que acordarse de hacerlo aparte.
+const ESTADOS_QUE_RETIRAN_SEGUIMIENTO = ['Terminado por sentencia', 'Archivado', 'Ganado', 'Perdido'];
+
 const BASE_SELECT = `
   SELECT
     e.*,
@@ -139,7 +147,21 @@ async function update(id, data, userId) {
       `UPDATE expediente SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]
     );
-    return rows[0] ?? null;
+    const expediente = rows[0] ?? null;
+
+    if (expediente && Object.prototype.hasOwnProperty.call(data, 'id_estado_proceso') && data.id_estado_proceso != null) {
+      const { rows: estadoRows } = await tx.query('SELECT nombre FROM estado_proceso WHERE id = $1', [data.id_estado_proceso]);
+      if (ESTADOS_QUE_RETIRAN_SEGUIMIENTO.includes(estadoRows[0]?.nombre)) {
+        await tx.query(`
+          UPDATE seguimiento_diario sd
+          SET hasta = (now() AT TIME ZONE 'America/Bogota')::date, id_usuario_retiro = $2
+          FROM expediente_radicado_publico rp
+          WHERE sd.id_radicado_publico = rp.id AND rp.id_expediente = $1
+            AND rp.active AND sd.hasta IS NULL
+        `, [id, userId]);
+      }
+    }
+    return expediente;
   });
 }
 
@@ -339,4 +361,5 @@ module.exports = {
   findAll, count, findById, findByNumero, findIdsByUsuario, create, update, softDelete,
   findEtapas, findEtapaById, createEtapa, updateEtapa, softDeleteEtapa,
   generateEtapasFromPlantilla,
+  ESTADOS_QUE_RETIRAN_SEGUIMIENTO,
 };
