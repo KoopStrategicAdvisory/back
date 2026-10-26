@@ -6,6 +6,13 @@ const { kanban } = require('../../../repositories');
 
 async function handler(req, res, next) {
   try {
+    const columna = await kanban.findColumnaById(Number(req.params.id));
+    if (!columna) throw new AppError(404, 'Columna no encontrada.');
+    // La columna final ("Tareas realizadas") sostiene la confirmacion de
+    // terminacion de tareas — sin ella esa funcionalidad no tiene donde vivir.
+    if (columna.es_final) {
+      throw new AppError(409, 'Esta columna no se puede eliminar: ahí viven las tareas confirmadas como realizadas.');
+    }
     // No se elimina una columna con tarjetas: quedarian sin lugar donde estar.
     const tarjetas = await kanban.contarPosicionesActivas(Number(req.params.id));
     if (tarjetas > 0) {

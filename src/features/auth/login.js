@@ -45,7 +45,7 @@ async function handler(req, res, next) {
     return res.status(200).json({
       message: 'Login correcto.',
       accessToken: signAccessToken(user),
-      user: { id: user.id, nombre: user.nombre, email: user.email, roles, active: user.active },
+      user: { id: user.id, nombre: user.nombre, email: user.email, roles, active: user.active, foto_url: user.foto_url ?? null },
     });
   } catch (err) { next(err); }
 }

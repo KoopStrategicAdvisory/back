@@ -1,6 +1,7 @@
 'use strict';
 const { radicadosPublicos, consultasExternas, users } = require('../repositories');
 const ramaJudicial = require('./ramaJudicial');
+const notificar = require('./notificacionesCorreo');
 
 // Tiene que calzar exactamente con el label que usa el frontend en
 // constants/consultaPortals.js — es el mismo texto libre que se guarda en
@@ -20,10 +21,34 @@ async function sistemaUserId() {
   return _sistemaUserId;
 }
 
+// Convierte lo que falló (casi siempre un error técnico en inglés) en una frase clara para quien revisa Consultas.
+// El detalle técnico se conserva aparte, solo para quien lo necesite.
+function mensajeAmigable(e) {
+  const codigo = e?.code;
+  const estado = e?.response?.status;
+  const texto = String(e?.message || '');
+  if (texto === 'NO_ENCONTRADO') return 'La Rama Judicial no encontró este radicado. Verifica que el número esté bien escrito.';
+  if (codigo === 'ECONNABORTED' || codigo === 'ETIMEDOUT' || /timeout/i.test(texto)) return 'La Rama Judicial no respondió a tiempo. Su portal puede estar lento o caído.';
+  if (['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH'].includes(codigo) || /network/i.test(texto)) return 'No se pudo conectar con la Rama Judicial. Su portal puede estar caído.';
+  if (estado === 429) return 'La Rama Judicial está limitando las consultas por ahora. Se reintentará en la próxima revisión.';
+  if (estado >= 500) return `El portal de la Rama Judicial tuvo un error (código ${estado}).`;
+  if (estado >= 400) return `La Rama Judicial rechazó la consulta (código ${estado}).`;
+  return 'No se pudo consultar la Rama Judicial.';
+}
+
 function toDateStr(d) {
   if (!d) return null;
   if (d instanceof Date) return d.toISOString().slice(0, 10);
   return String(d).slice(0, 10);
+}
+
+// Una actuación de los últimos 10 días (contados hacia atrás desde hoy, hora de Bogotá) siempre se marca como
+// "Actuación nueva", aunque ya se conociera de una revisión anterior: el equipo todavía la tiene fresca.
+const DIAS_ACTUACION_RECIENTE = 10;
+function esActuacionReciente(fecha, hoy) {
+  if (!fecha) return false;
+  const dias = Math.round((Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${fecha}T00:00:00Z`)) / 86400000);
+  return dias >= 0 && dias <= DIAS_ACTUACION_RECIENTE;
 }
 
 // Arma la observación con exactamente los 3 datos que pidió Felipe: fecha de
@@ -48,22 +73,29 @@ async function verificarTodos() {
   const radicados = await radicadosPublicos.findActivosPorOrganismo(ORGANISMO_RAMA_JUDICIAL);
   const resultado = { total: radicados.length, revisados: 0, novedades: 0, registrados: 0, errores: [] };
   const userId = await sistemaUserId();
+  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
 
   for (const r of radicados) {
     try {
+      // Se vuelve a buscar el proceso en cada revisión: si el radicado tiene varios procesos, siempre se sigue el MÁS
+      // RECIENTE (antes se guardaba el primero que salió y nunca se corregía). Si el portal no responde con nada, se
+      // conserva el que ya estaba guardado.
       let idProceso = r.id_proceso_rama ? Number(r.id_proceso_rama) : null;
       let actuacion = null;
+      const proceso = await ramaJudicial.buscarPorRadicado(r.numero_radicado);
+      if (proceso) idProceso = proceso.idProceso;
       if (!idProceso) {
-        const proceso = await ramaJudicial.buscarPorRadicado(r.numero_radicado);
-        if (!proceso) {
-          resultado.errores.push({ id: r.id, numero_radicado: r.numero_radicado, message: 'No encontrado en Rama Judicial' });
-          continue;
-        }
-        idProceso = proceso.idProceso;
+        const mensaje = mensajeAmigable(new Error('NO_ENCONTRADO'));
+        await radicadosPublicos.registrarErrorSeguimientoRama(r.id, mensaje);
+        resultado.errores.push({ id: r.id, numero_radicado: r.numero_radicado, message: mensaje });
+        continue;
       }
 
-      actuacion = await ramaJudicial.ultimaActuacion(idProceso);
+      const lista = (await ramaJudicial.actuaciones(idProceso)) || [];
+      actuacion = lista[0] ?? null;
       resultado.revisados++;
+      // Historial del portal: cada actuación se guarda la primera vez que se ve. Que esto falle no debe impedir la revisión.
+      try { await radicadosPublicos.guardarActuacionesExternas(r.id, lista); } catch (e) { console.error('[HISTORIAL] no se pudo guardar el historial del portal del radicado', r.id, ':', e.message); }
 
       const fechaNueva = toDateStr(actuacion?.fechaActuacion);
       const fechaConocida = toDateStr(r.ultima_fecha_actuacion_conocida);
@@ -78,20 +110,33 @@ async function verificarTodos() {
 
       if (huboNovedad) resultado.novedades++;
 
-      if (!r.ultima_consulta_hoy_id || huboNovedad) {
+      const marcarNueva = huboNovedad || esActuacionReciente(fechaNueva, hoy);
+      // Si hoy ya hay un registro "sin movimiento" pero la actuación es reciente, se deja uno corregido (una sola vez).
+      const hayQueCorregir = marcarNueva && r.ultimo_resultado_hoy === 'sin_movimiento';
+      if (!r.ultima_consulta_hoy_id || huboNovedad || hayQueCorregir) {
         await consultasExternas.create({
           id_radicado_publico: r.id,
-          resultado: huboNovedad ? 'actuacion_nueva' : 'sin_movimiento',
+          resultado: marcarNueva ? 'actuacion_nueva' : 'sin_movimiento',
           observacion: observacionDe(actuacion, fechaNueva),
+          // "Actuación nueva" por la regla de los 10 días, pero la actuación ya se conocía: es repetición, no novedad.
+          repeticion: marcarNueva && !huboNovedad,
         }, userId);
         resultado.registrados++;
+        // El correo sale solo con una actuación realmente distinta a la conocida: con la regla de los 10 días el
+        // resultado "Actuación nueva" se repite a diario y avisar cada vez sería correo repetido.
+        if (huboNovedad) {
+          await notificar.consultaExterna({ id_radicado_publico: r.id, resultado: 'actuacion_nueva', observacion: observacionDe(actuacion, fechaNueva) }, userId);
+        }
       }
     } catch (e) {
-      resultado.errores.push({ id: r.id, numero_radicado: r.numero_radicado, message: e.message });
+      const mensaje = mensajeAmigable(e);
+      // Que no se pueda dejar constancia del error no debe tumbar la revisión de los demás procesos.
+      try { await radicadosPublicos.registrarErrorSeguimientoRama(r.id, mensaje); } catch { /* se informa igual en la respuesta */ }
+      resultado.errores.push({ id: r.id, numero_radicado: r.numero_radicado, message: mensaje, detalle: e.message });
     }
   }
 
   return resultado;
 }
 
-module.exports = { verificarTodos, ORGANISMO_RAMA_JUDICIAL };
+module.exports = { verificarTodos, ORGANISMO_RAMA_JUDICIAL, mensajeAmigable, esActuacionReciente };

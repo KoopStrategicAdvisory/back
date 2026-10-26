@@ -41,7 +41,7 @@ function instalarS3Falso() {
   global.fetch = async (url, opts) => {
     if (String(url).startsWith('https://api.resend.com')) {
       const b = JSON.parse(opts.body);
-      correos.push({ to: [].concat(b.to)[0], subject: b.subject, html: b.html });
+      correos.push({ to: [].concat(b.to)[0], subject: b.subject, html: b.html, adjuntos: (b.attachments || []).map((x) => x.filename), tamanosAdjuntos: (b.attachments || []).map((x) => Buffer.from(x.content || '', 'base64').length) });
       return { ok: true, status: 200, json: async () => ({ id: 'e2e-fake' }), text: async () => '' };
     }
     return fetchReal(url, opts);
@@ -52,6 +52,30 @@ function instalarS3Falso() {
       const to = new URL(req.url, 'http://x').searchParams.get('to');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(correos.filter((c) => !to || c.to === to)));
+    }
+    // Solo para pruebas: deja revisiones automáticas de días pasados (la API solo deja registrar la de hoy), para probar
+    // cómo se pliegan en el historial las repeticiones de "Actuación nueva". La más antigua es la novedad real.
+    if (req.url.startsWith('/__sembrar-revisiones')) {
+      const q = new URL(req.url, 'http://x').searchParams;
+      const idRadicado = Number(q.get('radicado'));
+      const dias = Math.max(1, Math.min(Number(q.get('dias')) || 3, 30));
+      const resultado = q.get('resultado') === 'sin_movimiento' ? 'sin_movimiento' : 'actuacion_nueva';
+      const observacion = q.get('observacion') || 'Generado automáticamente (Rama Judicial) — Fecha de actuación: 2026-10-22 — Actuación: Fijacion estado — Anotación: E2E repetida';
+      (async () => {
+        const { getDb } = require('../src/db/client');
+        const db = await getDb();
+        const { rows: [rp] } = await db.query('SELECT id, id_expediente, numero_radicado, organismo FROM expediente_radicado_publico WHERE id = $1', [idRadicado]);
+        const { rows: [sistema] } = await db.query(`SELECT id FROM users WHERE email = 'sistema.rama-judicial@koop.internal'`);
+        for (let i = dias; i >= 1; i--) {
+          await db.query(`INSERT INTO consulta_externa_diaria
+            (id_expediente, id_radicado_publico, numero_radicado, portal_consultado, fecha_consulta, resultado, observacion, id_usuario, repeticion, created_at)
+            VALUES ($1,$2,$3,$4, CURRENT_DATE - $5::int, $6, $7, $8, $9, now() - ($5::int || ' days')::interval)`,
+          [rp.id_expediente, rp.id, rp.numero_radicado, rp.organismo, i, resultado, observacion, sistema.id, resultado === 'actuacion_nueva' && i < dias]);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ sembradas: dias }));
+      })().catch((e) => { res.writeHead(500); res.end(String(e.message)); });
+      return;
     }
     const key = decodeURIComponent(req.url.slice(1).split('?')[0]);
     const obj = store.get(key);
@@ -87,6 +111,14 @@ function instalarRamaJudicialFalsa() {
   const rama = require('../src/services/ramaJudicial');
   Object.assign(rama, {
     async buscarPorRadicado() { return { idProceso: 777001 }; },
+    // La lista completa (la más reciente primero): de ahí sale el historial del portal.
+    async actuaciones() {
+      return [
+        { fechaActuacion: '2026-05-25T00:00:00', actuacion: 'Oficio Enviado Virtualmente', anotacion: 'RADICACION OFICIO 629' },
+        { fechaActuacion: '2026-05-10T00:00:00', actuacion: 'Auto admite demanda', anotacion: 'SE ADMITE LA DEMANDA' },
+        { fechaActuacion: '2026-04-20T00:00:00', actuacion: 'Radicación de proceso', anotacion: 'ACTA DE REPARTO' },
+      ];
+    },
     async ultimaActuacion() {
       return { fechaActuacion: '2026-05-25T00:00:00', actuacion: 'Oficio Enviado Virtualmente', anotacion: 'RADICACION OFICIO 629' };
     },

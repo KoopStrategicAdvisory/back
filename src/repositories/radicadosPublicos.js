@@ -14,6 +14,35 @@ async function findByExpediente(idExpediente, { active = true } = {}) {
   return rows;
 }
 
+// Guarda las actuaciones que el portal muestra de un radicado (sin repetir las ya guardadas). La primera vez que se
+// guarda la lista de un radicado, todo se marca "carga_inicial": ya existía cuando se empezó a vigilar, no es novedad.
+const crypto = require('crypto');
+const fechaSolo = (v) => (v ? String(v).slice(0, 10) : null);
+async function guardarActuacionesExternas(idRadicadoPublico, lista) {
+  const filas = (Array.isArray(lista) ? lista : []).map((a) => {
+    const fecha = fechaSolo(a.fechaActuacion);
+    const actuacion = a.actuacion ?? null;
+    const anotacion = a.anotacion ?? null;
+    return {
+      fecha, actuacion, anotacion,
+      inicio: fechaSolo(a.fechaInicial), fin: fechaSolo(a.fechaFinal),
+      huella: crypto.createHash('sha1').update(`${fecha}|${actuacion}|${anotacion}`).digest('hex'),
+    };
+  });
+  if (!filas.length) return 0;
+  const db = await getDb();
+  const { rows: [{ total }] } = await db.query('SELECT COUNT(*)::int AS total FROM radicado_actuacion_externa WHERE id_radicado_publico = $1', [idRadicadoPublico]);
+  const { rowCount } = await db.query(`
+    INSERT INTO radicado_actuacion_externa
+      (id_radicado_publico, fecha_actuacion, actuacion, anotacion, fecha_inicio_termino, fecha_fin_termino, huella, carga_inicial)
+    SELECT $1, f, a, n, i, t, h, $8
+    FROM unnest($2::date[], $3::text[], $4::text[], $5::date[], $6::date[], $7::text[]) AS x(f, a, n, i, t, h)
+    ON CONFLICT (id_radicado_publico, huella) DO NOTHING`,
+  [idRadicadoPublico, filas.map((x) => x.fecha), filas.map((x) => x.actuacion), filas.map((x) => x.anotacion),
+    filas.map((x) => x.inicio), filas.map((x) => x.fin), filas.map((x) => x.huella), total === 0]);
+  return rowCount;
+}
+
 async function create(idExpediente, data, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(`
@@ -56,6 +85,8 @@ async function findAllActivos({ fecha } = {}) {
       rp.ultima_fecha_actuacion_conocida,
       rp.ultima_actuacion_texto,
       rp.ultima_verificacion_automatica,
+      rp.ultimo_error_consulta,
+      rp.fecha_ultimo_error,
       e.id                 AS id_expediente,
       e.numero_de_expediente,
       c.nombre             AS nombre_cliente,
@@ -96,7 +127,12 @@ async function findActivosPorOrganismo(organismo) {
         SELECT cd.id FROM consulta_externa_diaria cd
         WHERE cd.id_radicado_publico = rp.id AND cd.fecha_consulta = $2
         ORDER BY cd.created_at DESC, cd.id DESC LIMIT 1
-      ) AS ultima_consulta_hoy_id
+      ) AS ultima_consulta_hoy_id,
+      (
+        SELECT cd.resultado FROM consulta_externa_diaria cd
+        WHERE cd.id_radicado_publico = rp.id AND cd.fecha_consulta = $2
+        ORDER BY cd.created_at DESC, cd.id DESC LIMIT 1
+      ) AS ultimo_resultado_hoy
     FROM expediente_radicado_publico rp
     JOIN expediente e ON e.id = rp.id_expediente
     WHERE rp.active = true AND e.active = true AND rp.organismo = $1
@@ -118,11 +154,22 @@ async function actualizarSeguimientoRama(id, { id_proceso_rama, ultima_fecha_act
   const { rows } = await db.query(`
     UPDATE expediente_radicado_publico
     SET id_proceso_rama = $1, ultima_fecha_actuacion_conocida = $2, ultima_actuacion_texto = $3,
-        ultima_verificacion_automatica = now()
+        ultima_verificacion_automatica = now(),
+        ultimo_error_consulta = NULL, fecha_ultimo_error = NULL
     WHERE id = $4
     RETURNING *
   `, [id_proceso_rama ?? null, ultima_fecha_actuacion_conocida ?? null, ultima_actuacion_texto ?? null, id]);
   return rows[0] ?? null;
 }
 
-module.exports = { findByExpediente, findById, create, softDelete, findAllActivos, findActivosPorOrganismo, actualizarSeguimientoRama };
+// Deja constancia de que la revisión automática de este radicado falló (y por qué). Se borra sola cuando una
+// revisión posterior sale bien (ver actualizarSeguimientoRama).
+async function registrarErrorSeguimientoRama(id, mensaje) {
+  const db = await getDb();
+  await db.query(
+    `UPDATE expediente_radicado_publico SET ultimo_error_consulta = $1, fecha_ultimo_error = now() WHERE id = $2`,
+    [String(mensaje || 'No se pudo consultar la Rama Judicial.').slice(0, 500), id]
+  );
+}
+
+module.exports = { findByExpediente, findById, guardarActuacionesExternas, create, softDelete, findAllActivos, findActivosPorOrganismo, actualizarSeguimientoRama, registrarErrorSeguimientoRama };

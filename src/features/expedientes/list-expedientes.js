@@ -1,6 +1,6 @@
 'use strict';
 const { authenticate } = require('../../middleware/auth');
-const { scopeExpedientesQuery } = require('../../middleware/clientScope');
+const { scopeExpedientesQuery, isClientOnly } = require('../../middleware/clientScope');
 const { expedientes } = require('../../repositories');
 
 async function handler(req, res, next) {
@@ -18,9 +18,12 @@ async function handler(req, res, next) {
         id_usuario: idUsuarioFilter,
         id_cliente: idClienteFilter,
         id_estado_proceso: id_estado_proceso ? Number(id_estado_proceso) : undefined,
+        id_tipo_proceso: req.query.id_tipo_proceso ? Number(req.query.id_tipo_proceso) : undefined,
         active: active !== 'false',
         limit: Number(limit),
         offset: Number(offset),
+        orden: req.query.orden === 'asc' || req.query.orden === 'desc' ? req.query.orden : undefined,
+        ocultar_terminados: req.query.ocultar_terminados === 'true',
       }),
       expedientes.count({
         con_radicado: req.query.con_radicado === 'true',
@@ -28,10 +31,18 @@ async function handler(req, res, next) {
         id_usuario: idUsuarioFilter,
         id_cliente: idClienteFilter,
         id_estado_proceso: id_estado_proceso ? Number(id_estado_proceso) : undefined,
+        id_tipo_proceso: req.query.id_tipo_proceso ? Number(req.query.id_tipo_proceso) : undefined,
         active: active !== 'false',
+        ocultar_terminados: req.query.ocultar_terminados === 'true',
       }),
     ]);
-    res.json({ data, total });
+    // Los PDFs/folios cuentan TODOS los documentos del expediente; el cliente
+    // del portal solo ve los que se le marcaron visibles, asi que no se le
+    // muestra un conteo que revelaria cuantos documentos internos hay.
+    const filas = isClientOnly(req)
+      ? data.map(({ total_pdfs, total_folios, pdfs_sin_contar, ...resto }) => resto)
+      : data;
+    res.json({ data: filas, total });
   } catch (err) { next(err); }
 }
 

@@ -6,6 +6,8 @@ const { consultasExternas } = require('../../repositories');
 const { uploadBuffer, constanciaKey } = require('../../services/s3');
 const { query } = require('express-validator');
 const validate = require('../../middleware/validate');
+const { dibujarResumen, resumirBitacora } = require('../../services/resumenBitacora');
+const notificar = require('../../services/notificacionesCorreo');
 
 const LOGO_PATH = path.join(__dirname, '../../assets/koop-logo.png');
 
@@ -84,6 +86,9 @@ async function handler(req, res, next) {
       doc.font('Helvetica').fontSize(10).fillColor(GREY).text('No se registraron consultas para esta fecha.', 50, doc.y + 10);
     }
 
+    // Antes del detalle: qué cambió y qué siguió sin movimiento.
+    dibujarResumen(doc, rows);
+
     rows.forEach((r, i) => {
       // Salto de pagina manual si no cabe el siguiente bloque (~140pt)
       if (doc.y > doc.page.height - 190) {
@@ -146,6 +151,16 @@ async function handler(req, res, next) {
       await uploadBuffer({ key: constanciaKey(fecha), body: pdfBuffer, contentType: 'application/pdf' });
     } catch (e) {
       console.error('[CONSTANCIAS] no se pudo archivar en S3 la bitácora de', fecha, ':', e.message);
+    }
+
+    // El PDF también se manda por correo a la cuenta de la firma. Si el envío falla o tarda, no se retrasa la descarga.
+    try {
+      await Promise.race([
+        notificar.bitacoraDiaria({ fecha, pdf: pdfBuffer, resumen: resumirBitacora(rows), actorId: req.user?.sub }),
+        new Promise((resolve) => setTimeout(resolve, 10000)),
+      ]);
+    } catch (e) {
+      console.error('[CORREO] no se pudo enviar la bitácora de', fecha, ':', e.message);
     }
 
     res.setHeader('Content-Type', 'application/pdf');

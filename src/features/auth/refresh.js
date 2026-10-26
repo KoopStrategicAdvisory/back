@@ -29,7 +29,7 @@ async function handler(req, res, next) {
     res.cookie('refreshToken', signRefreshToken(user), refreshCookieOptions());
     return res.status(200).json({
       accessToken: signAccessToken(user),
-      user: { id: user.id, nombre: user.nombre, email: user.email, roles, active: user.active },
+      user: { id: user.id, nombre: user.nombre, email: user.email, roles, active: user.active, foto_url: user.foto_url ?? null },
     });
   } catch (err) { next(err); }
 }

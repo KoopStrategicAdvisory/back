@@ -9,6 +9,7 @@ const slices  = [
   require('./upload-documentos-bulk'),
   require('./update-documento'),
   require('./delete-documento'),
+  require('./contar-paginas'),
 ];
 for (const { method, path, middleware, handler } of slices)
   router[method.toLowerCase()](path, ...middleware, handler);

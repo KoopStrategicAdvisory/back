@@ -111,6 +111,8 @@ getDb()
     app.use('/api/tareas',         require('./features/tareas'));
     app.use('/api/actuaciones',    require('./features/actuaciones'));
     app.use('/api/notificaciones', require('./features/notificaciones'));
+    app.use('/api/avisos',         require('./features/avisos'));
+    app.use('/api/metricas',       require('./features/metricas'));
     app.use('/api/audiencias',     require('./features/audiencias'));
     app.use('/api/documentos',     require('./features/documentos'));
     app.use('/api/financiero',     require('./features/financiero'));
@@ -119,22 +121,55 @@ getDb()
     app.use('/api/consultas-externas', require('./features/consultas-externas'));
     app.use('/api/calendario',     require('./features/calendario'));
     app.use('/api/auditoria',      require('./features/auditoria'));
+    app.use('/api/busqueda',       require('./features/busqueda'));
+    app.use('/api/normas',         require('./features/normas'));
+
+    // Biblioteca jurídica: carga (o actualiza) los códigos de src/data/normas/*.json en la base.
+    // Corre en segundo plano para no retrasar el arranque; solo reescribe lo que cambió.
+    require('./repositories/normas').cargarDesdeArchivos().catch((e) => console.error('[normas] error al cargar:', e.message));
 
     // Error handler global — DEBE ir después de todas las rutas
     app.use(require('./middleware/error-handler'));
 
     // Verificacion diaria automatica de radicados de Rama Judicial (su API
     // publica no pide captcha, a diferencia de Fiscalia/SIUGJ/SuperFinanciera).
-    // Corre todos los dias a las 6:00 am hora de Bogota; tambien se puede
+    // Corre todos los dias a las 11:00 am hora de Bogota (a esa hora ya hay actuaciones del dia en el portal); tambien se puede
     // disparar a mano desde POST /api/consultas-externas/verificar-rama-judicial.
     const cron = require('node-cron');
     const { verificarTodos } = require('./services/verificarRamaJudicial');
-    cron.schedule('0 6 * * *', async () => {
+    cron.schedule('0 11 * * *', async () => {
       try {
         const resultado = await verificarTodos();
         console.log('[RAMA_JUDICIAL] verificacion automatica:', JSON.stringify(resultado));
       } catch (e) {
         console.error('[RAMA_JUDICIAL] error en verificacion automatica:', e.message);
+      }
+    }, { timezone: 'America/Bogota' });
+
+    // Aviso por correo de tareas que vencen hoy o en los próximos 2 días: todos los días a las 7:30 am (Bogotá).
+    const { avisarTareasPorVencer } = require('./services/notificacionesCorreo');
+    cron.schedule('30 7 * * *', async () => {
+      try {
+        console.log('[CORREO] avisos de tareas por vencer:', JSON.stringify(await avisarTareasPorVencer()));
+      } catch (e) {
+        console.error('[CORREO] error en el aviso de tareas por vencer:', e.message);
+      }
+    }, { timezone: 'America/Bogota' });
+
+    // Recordatorios del calendario: se revisan cada minuto (hora de Bogotá) y cada uno avisa por correo a su hora,
+    // o con la anticipación elegida. Solo hace algo si el evento "recordatorio" está encendido en CORREO_EVENTOS.
+    const { enviarRecordatorios } = require('./services/notificacionesCorreo');
+    let revisandoRecordatorios = false;
+    cron.schedule('* * * * *', async () => {
+      if (revisandoRecordatorios) return;
+      revisandoRecordatorios = true;
+      try {
+        const r = await enviarRecordatorios();
+        if (r.enviados || r.errores) console.log('[CORREO] recordatorios:', JSON.stringify(r));
+      } catch (e) {
+        console.error('[CORREO] error al revisar los recordatorios:', e.message);
+      } finally {
+        revisandoRecordatorios = false;
       }
     }, { timezone: 'America/Bogota' });
 

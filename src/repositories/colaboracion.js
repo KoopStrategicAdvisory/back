@@ -96,7 +96,7 @@ async function findComentarios({ tipo_entidad, id_tarea, id_expediente_etapa, ac
   if (id_tarea)            { vals.push(id_tarea);            conds.push(`c.id_tarea = $${vals.length}`); }
   if (id_expediente_etapa) { vals.push(id_expediente_etapa); conds.push(`c.id_expediente_etapa = $${vals.length}`); }
   const { rows } = await db.query(`
-    SELECT c.*, u.nombre AS nombre_autor, u.email AS email_autor,
+    SELECT c.*, u.nombre AS nombre_autor, u.email AS email_autor, u.foto_url AS foto_autor,
            COALESCE(
              json_agg(json_build_object('id', m.id_usuario, 'nombre', mu.nombre)) FILTER (WHERE m.id_usuario IS NOT NULL),
              '[]'
@@ -106,7 +106,7 @@ async function findComentarios({ tipo_entidad, id_tarea, id_expediente_etapa, ac
     LEFT JOIN comentario_mencion m ON m.id_comentario = c.id
     LEFT JOIN users mu ON mu.id = m.id_usuario
     WHERE ${conds.join(' AND ')} AND c.id_comentario_padre IS NULL
-    GROUP BY c.id, u.nombre, u.email
+    GROUP BY c.id, u.nombre, u.email, u.foto_url
     ORDER BY c.created_at ASC
   `, vals);
   return rows;
@@ -115,7 +115,7 @@ async function findComentarios({ tipo_entidad, id_tarea, id_expediente_etapa, ac
 async function findReplies(id_comentario_padre, { active = true } = {}) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT c.*, u.nombre AS nombre_autor
+    SELECT c.*, u.nombre AS nombre_autor, u.foto_url AS foto_autor
     FROM comentario_tarea c
     JOIN users u ON u.id = c.id_usuario_autor
     WHERE c.id_comentario_padre = $1 AND c.active = $2

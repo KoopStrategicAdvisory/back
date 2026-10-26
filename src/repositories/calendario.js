@@ -4,7 +4,7 @@ const tareas = require('./tareas');
 const audiencias = require('./audiencias');
 
 const BASE_SELECT = `
-  SELECT ev.*, ur.nombre AS nombre_responsable, uc.nombre AS nombre_creador,
+  SELECT ev.*, ur.nombre AS nombre_responsable, uc.nombre AS nombre_creador, ex.numero_de_expediente,
          COALESCE(
            (SELECT json_agg(ec.id_cliente) FROM evento_calendario_cliente ec WHERE ec.id_evento = ev.id),
            '[]'
@@ -12,6 +12,7 @@ const BASE_SELECT = `
   FROM evento_calendario ev
   LEFT JOIN users ur ON ur.id = ev.id_usuario_responsable
   LEFT JOIN users uc ON uc.id = ev.id_usuario_creador
+  LEFT JOIN expediente ex ON ex.id = ev.id_expediente
 `;
 
 // Un evento es visible para un cliente si es para todos, si esta en la lista
@@ -23,7 +24,7 @@ function condicionVisibleParaCliente(idCliente, vals) {
   const nBridge = vals.length;
   return `(
     ev.visible_todos_clientes = TRUE
-    OR EXISTS (SELECT 1 FROM expediente e WHERE e.id = ev.id_expediente AND e.id_cliente = $${nCliente})
+    OR (ev.tipo <> 'recordatorio' AND EXISTS (SELECT 1 FROM expediente e WHERE e.id = ev.id_expediente AND e.id_cliente = $${nCliente}))
     OR EXISTS (SELECT 1 FROM evento_calendario_cliente ec WHERE ec.id_evento = ev.id AND ec.id_cliente = $${nBridge})
   )`;
 }
@@ -64,8 +65,8 @@ async function createEvento(data, userId) {
     const { rows } = await tx.query(`
       INSERT INTO evento_calendario
         (tipo, titulo, descripcion, fecha, hora, duracion_minutos, id_expediente, id_usuario_responsable,
-         id_usuario_creador, visible_todos_clientes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         id_usuario_creador, visible_todos_clientes, aviso_minutos_antes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       RETURNING *
     `, [
       data.tipo,
@@ -78,6 +79,7 @@ async function createEvento(data, userId) {
       data.id_usuario_responsable ?? null,
       userId,
       data.visible_todos_clientes ?? false,
+      data.aviso_minutos_antes ?? null,
     ]);
     const evento = rows[0];
     if (!evento.visible_todos_clientes && data.clienteIds?.length) {
@@ -91,13 +93,15 @@ async function updateEvento(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
       'tipo', 'titulo', 'descripcion', 'fecha', 'hora', 'duracion_minutos',
-      'id_expediente', 'id_usuario_responsable', 'visible_todos_clientes', 'active',
+      'id_expediente', 'id_usuario_responsable', 'visible_todos_clientes', 'aviso_minutos_antes', 'active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (entries.length) {
       const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
       const vals = entries.map(([, v]) => v);
-      await tx.query(`UPDATE evento_calendario SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1}`, [...vals, id]);
+      // Si cambia cuándo es el recordatorio (o con cuánta anticipación se avisa), el aviso vuelve a quedar pendiente.
+      const reinicia = entries.some(([k]) => ['fecha', 'hora', 'aviso_minutos_antes'].includes(k)) ? ', aviso_enviado_at = NULL' : '';
+      await tx.query(`UPDATE evento_calendario SET ${sets}${reinicia}, updated_at = now() WHERE id = $${vals.length + 1}`, [...vals, id]);
     }
     if (Object.prototype.hasOwnProperty.call(data, 'clienteIds')) {
       await reemplazarClientesObjetivo(tx, id, data.clienteIds);
@@ -140,7 +144,7 @@ async function findAgenda({ fecha_desde, fecha_hasta, id_usuario, id_expediente,
 
   // Las tareas son trabajo interno: el cliente no las ve en su agenda.
   const [tareasRows, audienciasRows, eventosRows] = await Promise.all([
-    id_cliente ? Promise.resolve([]) : tareas.findAll({ ...filtroExpediente, ...filtroUsuarioTarea, fecha_desde, fecha_hasta, limit: 500 }),
+    id_cliente ? Promise.resolve([]) : tareas.findAll({ ...filtroExpediente, ...filtroUsuarioTarea, fecha_desde, fecha_hasta, limit: 500, excluir_completadas: true }),
     audiencias.findAll({ ...filtroExpediente, ...filtroUsuarioAudiencia, fecha_desde, fecha_hasta, limit: 500 }),
     findEventos({ fecha_desde, fecha_hasta, id_expediente, id_usuario_responsable: id_usuario, id_cliente }),
   ]);
@@ -163,6 +167,8 @@ function mapTarea(t) {
     id_expediente: t.id_expediente, numero_de_expediente: t.numero_de_expediente,
     id_usuario: t.id_usuario_asignado, nombre_usuario: t.nombre_asignado,
     estado: t.nombre_estado_tarea, raw: t,
+    // Opcionales: una tarea sin hora es "de todo el día" en la agenda.
+    hora: t.hora_limite ?? null, duracion_minutos: t.duracion_minutos ?? null,
   };
 }
 
@@ -186,7 +192,7 @@ function mapEvento(ev) {
   return {
     tipo: ev.tipo, id: ev.id, fecha: ev.fecha, hora: ev.hora, duracion_minutos: ev.duracion_minutos,
     titulo: ev.titulo, descripcion: ev.descripcion,
-    id_expediente: ev.id_expediente,
+    id_expediente: ev.id_expediente, numero_de_expediente: ev.numero_de_expediente,
     id_usuario: ev.id_usuario_responsable, nombre_usuario: ev.nombre_responsable,
     visible_todos_clientes: ev.visible_todos_clientes, cliente_ids: ev.cliente_ids,
     raw: ev,
@@ -201,10 +207,42 @@ function mapEvento(ev) {
 function ordKey(item) {
   if (item.tipo === 'audiencia') return new Date(item.fecha).getTime();
   const fechaBase = String(item.fecha).slice(0, 10);
-  if (item.tipo !== 'tarea' && item.hora) return new Date(`${fechaBase}T${item.hora}`).getTime();
+  if (item.hora) return new Date(`${fechaBase}T${item.hora}`).getTime();
   return new Date(`${fechaBase}T00:00:00`).getTime();
 }
 
+// Recordatorios cuyo aviso por correo ya toca (y todavía no salió). La hora del recordatorio es la hora de
+// Colombia; si no tiene hora, se toma como las 8:00 a. m. de ese día. Hasta 24 horas después de la hora del
+// recordatorio todavía se envía (por si el servidor estuvo apagado); pasado eso ya no tiene sentido avisar.
+async function findRecordatoriosPorAvisar() {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT ev.*, ex.numero_de_expediente, cl.nombre AS nombre_cliente
+    FROM evento_calendario ev
+    LEFT JOIN expediente ex ON ex.id = ev.id_expediente
+    LEFT JOIN clientes cl ON cl.id = ex.id_cliente
+    WHERE ev.active AND ev.tipo = 'recordatorio' AND ev.aviso_minutos_antes IS NOT NULL AND ev.aviso_enviado_at IS NULL
+      AND ((ev.fecha + COALESCE(ev.hora, '08:00'::time)) AT TIME ZONE 'America/Bogota') - make_interval(mins => ev.aviso_minutos_antes) <= now()
+      AND ((ev.fecha + COALESCE(ev.hora, '08:00'::time)) AT TIME ZONE 'America/Bogota') > now() - interval '24 hours'
+    ORDER BY ev.fecha, ev.hora NULLS FIRST, ev.id
+  `);
+  return rows;
+}
+
+// "Reclama" el aviso: solo uno gana si dos revisiones coinciden, así nunca sale dos veces.
+async function marcarAvisoEnviado(id) {
+  const db = await getDb();
+  const { rows } = await db.query('UPDATE evento_calendario SET aviso_enviado_at = now() WHERE id = $1 AND aviso_enviado_at IS NULL RETURNING id', [id]);
+  return rows[0] ?? null;
+}
+
+// Si el correo no pudo salir, el aviso vuelve a quedar pendiente (se reintenta en la siguiente revisión).
+async function liberarAviso(id) {
+  const db = await getDb();
+  await db.query('UPDATE evento_calendario SET aviso_enviado_at = NULL WHERE id = $1', [id]);
+}
+
 module.exports = {
+  findRecordatoriosPorAvisar, marcarAvisoEnviado, liberarAviso,
   findEventos, findEventoById, createEvento, updateEvento, softDeleteEvento, findAgenda,
 };

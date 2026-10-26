@@ -17,6 +17,7 @@ const slices = [
   require('./get-tarea'),
   require('./create-tarea'),
   require('./update-tarea'),
+  require('./confirmar-realizada'),
   require('./delete-tarea'),
   require('./list-checklist'),
   require('./create-checklist'),

@@ -127,6 +127,35 @@ describe('Constancia en PDF y su copia en S3', () => {
     expect(Buffer.compare(arg.body, res.body)).toBe(0);
   });
 
+  test('al generar la bitácora se manda por correo el MISMO PDF, con el resumen del día', async () => {
+    const notificar = require('../../src/services/notificacionesCorreo');
+    const espia = jest.spyOn(notificar, 'bitacoraDiaria').mockResolvedValue(1);
+    await registrarHoy();
+
+    const res = await pdf();
+
+    expect(res.status).toBe(200);
+    expect(espia).toHaveBeenCalledTimes(1);
+    const arg = espia.mock.calls[0][0];
+    expect(arg.fecha).toBe(hoy());
+    expect(Buffer.compare(arg.pdf, res.body)).toBe(0);
+    expect(arg.resumen).toMatchObject({ total: 1 });
+    espia.mockRestore();
+  });
+
+  test('si el correo falla, el abogado igual recibe su PDF', async () => {
+    const notificar = require('../../src/services/notificacionesCorreo');
+    const espia = jest.spyOn(notificar, 'bitacoraDiaria').mockRejectedValue(new Error('Resend caído'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await registrarHoy();
+
+    const res = await pdf();
+
+    expect(res.status).toBe(200);
+    expect(res.body.subarray(0, 4).toString()).toBe('%PDF');
+    espia.mockRestore();
+  });
+
   test('si S3 falla, el abogado igual recibe su PDF', async () => {
     await registrarHoy();
     s3.uploadBuffer.mockRejectedValue(new Error('S3 caído'));
@@ -148,5 +177,14 @@ describe('Constancia en PDF y su copia en S3', () => {
 
   test('sin sesión → 401', async () => {
     expect((await request(app).get('/pdf')).status).toBe(401);
+  });
+});
+
+describe('Repetición de la actuación nueva', () => {
+  test('lo que llegue en el cuerpo como "repeticion" se ignora: una revisión a mano nunca es repetición', async () => {
+    const res = await request(app).post('/').set('Authorization', adminToken())
+      .send({ id_radicado_publico: 1, resultado: 'actuacion_nueva', observacion: 'a mano', repeticion: true });
+    expect(res.status).toBe(201);
+    expect(res.body.repeticion).toBe(false);
   });
 });

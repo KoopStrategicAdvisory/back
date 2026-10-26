@@ -1,7 +1,7 @@
 'use strict';
 // Columna "final" (es_final) del kanban: "Tareas realizadas" (u otra que se
-// marque asi en el futuro) solo debe listar lo confirmado DENTRO DEL MES en
-// curso — lo de meses anteriores no se borra, solo deja de listarse ahi (ver
+// marque asi en el futuro) solo debe listar lo confirmado DENTRO DE LA SEMANA en
+// curso (lunes a domingo) — lo de semanas anteriores no se borra, solo deja de listarse ahi (ver
 // repositories/kanban.js, findPosicionesByColumna).
 
 process.env.ACCESS_TOKEN_SECRET = 'test-int-secret';
@@ -55,17 +55,17 @@ beforeAll(async () => {
   idTareaC = await tarea('Tarea C');
 }, 30000);
 
-test('una columna es_final solo lista lo confirmado dentro del mes en curso', async () => {
-  // Tarea A: confirmada hoy (este mes).
+test('una columna es_final solo lista lo confirmado dentro de la semana en curso', async () => {
+  // Tarea A: confirmada hoy (esta semana).
   await db.query(
     `INSERT INTO tarea_kanban_position (id_tablero, id_columna, tipo_entidad, id_tarea, orden_vertical, fecha_movimiento, id_usuario_movio)
      VALUES ($1,$2,'tarea',$3,0, now(), $4)`,
     [idTablero, idColumnaFinal, idTareaA, abogadoId]
   );
-  // Tarea B: confirmada hace 2 meses — no debe aparecer, pero sigue existiendo.
+  // Tarea B: confirmada hace 8 días (siempre es una semana anterior) — no debe aparecer, pero sigue existiendo.
   await db.query(
     `INSERT INTO tarea_kanban_position (id_tablero, id_columna, tipo_entidad, id_tarea, orden_vertical, fecha_movimiento, id_usuario_movio)
-     VALUES ($1,$2,'tarea',$3,1, now() - interval '2 months', $4)`,
+     VALUES ($1,$2,'tarea',$3,1, now() - interval '8 days', $4)`,
     [idTablero, idColumnaFinal, idTareaB, abogadoId]
   );
 
@@ -75,7 +75,7 @@ test('una columna es_final solo lista lo confirmado dentro del mes en curso', as
   const todas = (await db.query(
     `SELECT id_tarea FROM tarea_kanban_position WHERE id_columna = $1 AND active`, [idColumnaFinal]
   )).rows;
-  expect(todas).toHaveLength(2); // la de hace 2 meses sigue en la base, solo no se lista
+  expect(todas).toHaveLength(2); // la de la semana pasada sigue en la base, solo no se lista
 });
 
 test('una columna normal (sin es_final) lista todo sin importar la fecha', async () => {

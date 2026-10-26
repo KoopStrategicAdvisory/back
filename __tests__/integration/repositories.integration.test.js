@@ -155,7 +155,7 @@ describe('Repositorio users', () => {
     expect(correos).not.toContain('solo-cliente-eq@t.com');
     expect(correos).not.toContain('tmp-del@t.com'); // desactivado
     expect(equipo.find((u) => u.email === 'lawyer-int@test.com').roles.map((r) => r.nombre)).toContain('abogado');
-    expect(Object.keys(equipo[0]).sort()).toEqual(['email', 'id', 'nombre', 'roles']); // nada mas que lo necesario
+    expect(Object.keys(equipo[0]).sort()).toEqual(['email', 'foto_url', 'id', 'nombre', 'roles']); // nada mas que lo necesario (foto_url: para mostrar el avatar)
   });
 
   test('findAll con active=null trae activos e inactivos; con false solo los inactivos', async () => {

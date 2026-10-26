@@ -1,16 +1,26 @@
 'use strict';
 const { getDb, withUser } = require('../db/client');
 
+// portal_email/portal_activo: si ya existe una cuenta de portal vinculada a
+// este cliente (users.id_cliente es UNIQUE, asi que es a lo sumo una) — sin
+// esto la ficha del cliente no tenia forma de saber si ya tiene acceso o
+// hace falta invitarlo.
+const SELECT_CON_PORTAL = `
+  SELECT c.*, u.email AS portal_email, u.active AS portal_activo, u.foto_url AS foto_url, u.id AS portal_user_id
+  FROM clientes c
+  LEFT JOIN users u ON u.id_cliente = c.id
+`;
+
 async function findAll({ active = true, search, limit = 50, offset = 0 } = {}) {
   const db = await getDb();
   const vals = [active];
-  let where = 'active = $1';
+  let where = 'c.active = $1';
   if (search) {
     vals.push(`%${search}%`);
-    where += ` AND (nombre ILIKE $${vals.length} OR numero_documento ILIKE $${vals.length} OR email ILIKE $${vals.length})`;
+    where += ` AND (c.nombre ILIKE $${vals.length} OR c.numero_documento ILIKE $${vals.length} OR c.email ILIKE $${vals.length})`;
   }
   const { rows } = await db.query(
-    `SELECT * FROM clientes WHERE ${where} ORDER BY nombre LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
+    `${SELECT_CON_PORTAL} WHERE ${where} ORDER BY c.nombre LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
     [...vals, limit, offset]
   );
   return rows;
@@ -30,7 +40,7 @@ async function count({ active = true, search } = {}) {
 
 async function findById(id) {
   const db = await getDb();
-  const { rows } = await db.query(`SELECT * FROM clientes WHERE id = $1`, [id]);
+  const { rows } = await db.query(`${SELECT_CON_PORTAL} WHERE c.id = $1`, [id]);
   return rows[0] ?? null;
 }
 

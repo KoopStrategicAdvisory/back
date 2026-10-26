@@ -49,9 +49,24 @@ async function _bootstrap(pool) {
     await pool.query(fs.readFileSync(path.join(__dirname, 'etapas-calidad.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-tablas.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-duracion.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'tareas-hora.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'preferencias-usuario.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'visibilidad-cliente.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'roles-emprendedor.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'retirar-seguimiento-terminados.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'confirmacion-tareas.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'documentos-paginas.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'documentos-nombres-utf8.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'normas.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'actuaciones-bitacora.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-recordatorio.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'rama-errores.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'correo-contraparte.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'tareas-aviso-vencimiento.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'avisos-usuario.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'textos-largos.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'recordatorio-aviso.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'historial-radicado.sql'), 'utf8'));
     return;
   }
 
@@ -70,9 +85,24 @@ async function _bootstrap(pool) {
   await pool.query(fs.readFileSync(path.join(__dirname, 'etapas-calidad.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-tablas.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-duracion.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'tareas-hora.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'preferencias-usuario.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'visibilidad-cliente.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'roles-emprendedor.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'retirar-seguimiento-terminados.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'confirmacion-tareas.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'documentos-paginas.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'documentos-nombres-utf8.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'normas.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'actuaciones-bitacora.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'calendario-recordatorio.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'rama-errores.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'correo-contraparte.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'tareas-aviso-vencimiento.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'avisos-usuario.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'textos-largos.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'recordatorio-aviso.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'historial-radicado.sql'), 'utf8'));
 }
 
 // Ejecuta fn(tx) dentro de una transaccion con el contexto de auditoria del usuario.

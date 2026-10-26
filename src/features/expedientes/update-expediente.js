@@ -19,6 +19,8 @@ const rules = [
   body('id_usuario').optional().isInt({ min: 1 }).withMessage('El abogado responsable no es válido.'),
   body('correo_juzgado').optional({ checkFalsy: true }).trim().isEmail()
     .withMessage('El correo del juzgado/entidad no es válido.'),
+  body('correo_contraparte').optional({ checkFalsy: true }).trim().isEmail()
+    .withMessage('El correo de la contraparte no es válido.'),
   body('direccion_juzgado').optional({ checkFalsy: true }).trim().isLength({ max: 255 })
     .withMessage('La dirección del juzgado no puede superar los 255 caracteres.'),
 ];

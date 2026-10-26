@@ -5,6 +5,7 @@ const { authenticate } = require('../../../middleware/auth');
 const validate = require('../../../middleware/validate');
 const { assertTareaEquipo } = require('../../../middleware/clientScope');
 const { kanban, tareas, expedientes } = require('../../../repositories');
+const notificar = require('../../../services/notificacionesCorreo');
 
 const rules = [
   body('id_tablero').isInt({ min: 1 }).withMessage('id_tablero requerido.'),
@@ -30,6 +31,8 @@ async function handler(req, res, next) {
       }
     }
     const row = await kanban.upsertPosicion(req.body, req.user.sub);
+    // Correo de prueba al propio usuario, sin esperar (ver kanbanMovimiento).
+    notificar.kanbanMovimiento(req.body, req.user.sub);
     res.status(200).json(row);
   } catch (err) { next(err); }
 }

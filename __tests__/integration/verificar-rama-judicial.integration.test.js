@@ -10,9 +10,12 @@ const consultas = require('../../src/repositories/consultasExternas');
 const { verificarTodos } = require('../../src/services/verificarRamaJudicial');
 const migrationSeguimiento = fs.readFileSync(path.join(__dirname, '../../src/db/seguimiento-diario.sql'), 'utf8');
 const migrationSistema = fs.readFileSync(path.join(__dirname, '../../src/db/sistema-usuario.sql'), 'utf8');
+const migrationRamaErrores = fs.readFileSync(path.join(__dirname, '../../src/db/rama-errores.sql'), 'utf8');
+const migrationHistorial = fs.readFileSync(path.join(__dirname, '../../src/db/historial-radicado.sql'), 'utf8');
 const RAMA = 'Consulta de procesos Rama Judicial';
 const SISTEMA_EMAIL = 'sistema.rama-judicial@koop.internal';
 let db;
+const lista = (a) => (a ? [a] : []); // el portal devuelve la lista de actuaciones
 
 beforeAll(async () => {
   const { PGlite } = await import('@electric-sql/pglite');
@@ -21,6 +24,8 @@ beforeAll(async () => {
   await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db/schema.sql'), 'utf8'));
   await db.exec(migrationSeguimiento);
   await db.exec(migrationSistema);
+  await db.exec(migrationRamaErrores);
+  await db.exec(migrationHistorial);
   await db.exec(`INSERT INTO tipo_proceso (id, nombre) VALUES (1, 'Civil');
     INSERT INTO subtipo_proceso (id, nombre) VALUES (1, 'General');
     INSERT INTO tipo_pretension (id, nombre) VALUES (1, 'General');
@@ -36,7 +41,7 @@ beforeEach(async () => {
   // lleva por delante toda la tabla users — incluida la cuenta de sistema que
   // sistema-usuario.sql solo crea una vez en beforeAll. El id 1000 del admin
   // de prueba evita colisionar con el id (autogenerado, variable) de esa cuenta.
-  await db.exec(`TRUNCATE seguimiento_diario, consulta_externa_diaria, expediente_radicado_publico, expediente RESTART IDENTITY CASCADE;
+  await db.exec(`TRUNCATE seguimiento_diario, consulta_externa_diaria, radicado_actuacion_externa, expediente_radicado_publico, expediente RESTART IDENTITY CASCADE;
     DELETE FROM clientes;
     DELETE FROM users WHERE email <> '${SISTEMA_EMAIL}';
     INSERT INTO users (id, nombre, email, password_hash) VALUES (1000, 'Admin', 'admin@test.com', 'hash');
@@ -51,9 +56,9 @@ beforeEach(async () => {
 
 test('genera el registro del dia con fecha de actuacion, actuacion y anotacion, a nombre del sistema', async () => {
   ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.ultimaActuacion.mockResolvedValue({
+  ramaJudicial.actuaciones.mockResolvedValue(lista({
     fechaActuacion: '2026-05-25', actuacion: 'Oficio Enviado Virtualmente', anotacion: 'RADICACION OFICIO 629',
-  });
+  }));
 
   const resultado = await verificarTodos();
   expect(resultado).toMatchObject({ total: 1, revisados: 1, novedades: 1, registrados: 1, errores: [] });
@@ -75,9 +80,9 @@ test('genera el registro del dia con fecha de actuacion, actuacion y anotacion, 
 
 test('una segunda pasada el mismo dia sin cambios no duplica el registro', async () => {
   ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.ultimaActuacion.mockResolvedValue({
+  ramaJudicial.actuaciones.mockResolvedValue(lista({
     fechaActuacion: '2026-05-25', actuacion: 'Oficio Enviado Virtualmente', anotacion: 'RADICACION OFICIO 629',
-  });
+  }));
 
   const primera = await verificarTodos();
   expect(primera.registrados).toBe(1);
@@ -91,14 +96,14 @@ test('una segunda pasada el mismo dia sin cambios no duplica el registro', async
 
 test('una actuacion nueva genera una correccion aunque hoy ya tuviera registro', async () => {
   ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.ultimaActuacion.mockResolvedValueOnce({
+  ramaJudicial.actuaciones.mockResolvedValueOnce(lista({
     fechaActuacion: '2026-05-25', actuacion: 'Oficio Enviado Virtualmente', anotacion: 'RADICACION OFICIO 629',
-  });
+  }));
   await verificarTodos();
 
-  ramaJudicial.ultimaActuacion.mockResolvedValueOnce({
+  ramaJudicial.actuaciones.mockResolvedValueOnce(lista({
     fechaActuacion: '2026-05-26', actuacion: 'Auto admisorio', anotacion: 'NOTIFICACION POR ESTADO',
-  });
+  }));
   const segunda = await verificarTodos();
   expect(segunda.registrados).toBe(1);
   expect(segunda.novedades).toBe(1);
@@ -111,7 +116,7 @@ test('una actuacion nueva genera una correccion aunque hoy ya tuviera registro',
 
 test('sin actuaciones en el portal igual genera el registro del dia como sin movimiento', async () => {
   ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.ultimaActuacion.mockResolvedValue(null);
+  ramaJudicial.actuaciones.mockResolvedValue(lista(null));
 
   const resultado = await verificarTodos();
   expect(resultado).toMatchObject({ revisados: 1, novedades: 0, registrados: 1 });
@@ -130,4 +135,223 @@ test('un radicado no encontrado en el portal no genera registro y queda en error
   expect(resultado.errores).toHaveLength(1);
   const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
   expect(await consultas.findByFecha(hoy)).toHaveLength(0);
+});
+
+// ── Regla de los 10 días: una actuación reciente siempre sale como "Actuación nueva" ──
+const diaBogota = (restarDias) => {
+  const d = new Date(Date.now() - restarDias * 86400000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(d);
+};
+
+test('una actuación de hace 5 días sale como actuación nueva aunque ya se conociera', async () => {
+  const fecha = diaBogota(5);
+  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
+
+  const resultado = await verificarTodos();
+  expect(resultado).toMatchObject({ novedades: 0, registrados: 1 });
+  const filas = await consultas.findByFecha(diaBogota(0));
+  expect(filas[0].resultado).toBe('actuacion_nueva');
+});
+
+test('una actuación de hace 11 días ya no cuenta como nueva', async () => {
+  const fecha = diaBogota(11);
+  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
+
+  await verificarTodos();
+  const filas = await consultas.findByFecha(diaBogota(0));
+  expect(filas[0].resultado).toBe('sin_movimiento');
+});
+
+test('el límite de 10 días es inclusivo, y una fecha futura no cuenta', async () => {
+  const { esActuacionReciente } = require('../../src/services/verificarRamaJudicial');
+  expect(esActuacionReciente('2026-10-05', '2026-10-05')).toBe(true);
+  expect(esActuacionReciente('2026-09-25', '2026-10-05')).toBe(true);
+  expect(esActuacionReciente('2026-09-24', '2026-10-05')).toBe(false);
+  expect(esActuacionReciente('2026-10-06', '2026-10-05')).toBe(false);
+  expect(esActuacionReciente(null, '2026-10-05')).toBe(false);
+});
+
+test('si hoy ya había un registro "sin movimiento" y la actuación es reciente, se corrige una sola vez', async () => {
+  const fecha = diaBogota(3);
+  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
+  const rp = (await db.query(`SELECT id FROM expediente_radicado_publico LIMIT 1`)).rows[0];
+  const sistema = (await db.query(`SELECT id FROM users WHERE email = '${SISTEMA_EMAIL}'`)).rows[0];
+  await consultas.create({ id_radicado_publico: rp.id, resultado: 'sin_movimiento', observacion: 'previo' }, sistema.id);
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
+
+  const primera = await verificarTodos();
+  expect(primera.registrados).toBe(1);
+  const segunda = await verificarTodos();
+  expect(segunda.registrados).toBe(0);
+  const filas = await consultas.findByFecha(diaBogota(0));
+  expect(filas).toHaveLength(2);
+  expect(filas[0].resultado).toBe('actuacion_nueva');
+});
+
+// Historial del portal: se guarda TODA la lista de actuaciones (no solo la última), sin repetir, y lo que ya existía al
+// empezar a vigilar el radicado queda marcado como carga inicial (no es novedad).
+describe('historial del portal y del radicado', () => {
+  const ANTIGUA = { fechaActuacion: '2025-01-10T00:00:00', actuacion: 'Radicación', anotacion: 'ACTA DE REPARTO' };
+  const MEDIA = { fechaActuacion: '2025-03-02T00:00:00', actuacion: 'Auto admite', anotacion: 'SE ADMITE' };
+  const filas = async () => (await db.query('SELECT fecha_actuacion::text AS f, actuacion, carga_inicial FROM radicado_actuacion_externa ORDER BY fecha_actuacion')).rows;
+
+  test('guarda toda la lista la primera vez (carga inicial) y no repite en la siguiente pasada', async () => {
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValue([MEDIA, ANTIGUA]);
+    await verificarTodos();
+    expect(await filas()).toEqual([
+      { f: '2025-01-10', actuacion: 'Radicación', carga_inicial: true },
+      { f: '2025-03-02', actuacion: 'Auto admite', carga_inicial: true },
+    ]);
+    await verificarTodos();
+    expect(await filas()).toHaveLength(2);
+  });
+
+  test('una actuación que aparece después se guarda como novedad (no es carga inicial)', async () => {
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValueOnce([ANTIGUA]);
+    await verificarTodos();
+    ramaJudicial.actuaciones.mockResolvedValueOnce([MEDIA, ANTIGUA]);
+    await verificarTodos();
+    const r = await filas();
+    expect(r.find((x) => x.actuacion === 'Radicación').carga_inicial).toBe(true);
+    expect(r.find((x) => x.actuacion === 'Auto admite').carga_inicial).toBe(false);
+  });
+
+  test('el historial reúne seguimiento, revisiones y actuaciones del portal de todas las páginas del mismo radicado', async () => {
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValue([MEDIA, ANTIGUA]);
+    await verificarTodos();
+    // el mismo radicado también se revisa a mano en SIUGJ
+    await db.query(`INSERT INTO expediente_radicado_publico (id, id_expediente, organismo, numero_radicado) VALUES (2, 1, 'SIUGJ', '123')`);
+    await db.query(`INSERT INTO seguimiento_diario (id_radicado_publico, modalidad, id_usuario) VALUES (2, 'manual', 1000)`);
+    await db.query(`INSERT INTO consulta_externa_diaria (id_expediente, id_radicado_publico, numero_radicado, portal_consultado, fecha_consulta, resultado, observacion, id_usuario)
+      VALUES (1, 2, '123', 'SIUGJ', current_date, 'sin_movimiento', 'Revisado a mano', 1000)`);
+
+    const h = await consultas.historialDeRadicado(1);
+    expect(h.radicado).toMatchObject({ numero_radicado: '123', numero_de_expediente: 'KOOP-2026-1', nombre_cliente: 'Cliente Uno' });
+    expect(h.paginas.map((p) => p.organismo).sort()).toEqual(['Consulta de procesos Rama Judicial', 'SIUGJ']);
+    expect(h.seguimientos.map((s) => s.organismo).sort()).toEqual(['Consulta de procesos Rama Judicial', 'SIUGJ']);
+    // la revisión del sistema (Rama) y la manual (SIUGJ), cada una con su página
+    expect(h.revisiones.map((r) => r.portal_consultado).sort()).toEqual(['Consulta de procesos Rama Judicial', 'SIUGJ']);
+    expect(h.revisiones.find((r) => r.portal_consultado === 'SIUGJ')).toMatchObject({ es_sistema: false, nombre_usuario: 'Admin', observacion: 'Revisado a mano' });
+    expect(h.revisiones.find((r) => r.portal_consultado !== 'SIUGJ').es_sistema).toBe(true);
+    // lo que mostró el portal, más reciente primero
+    expect(h.movimientos.map((m) => m.actuacion)).toEqual(['Auto admite', 'Radicación']);
+  });
+
+  test('un radicado inexistente → 404', async () => {
+    await expect(consultas.historialDeRadicado(987654)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+// ── Repeticiones: la regla de los 10 días repite la misma actuación cada día; solo la primera vez es novedad ──
+describe('repeticiones de "Actuación nueva"', () => {
+  const OBS = (fecha) => `Generado automáticamente (Rama Judicial) — Fecha de actuación: ${fecha} — Actuación: Fijacion estado — Anotación: Actuación registrada`;
+  const sistemaId = async () => (await db.query(`SELECT id FROM users WHERE email = '${SISTEMA_EMAIL}'`)).rows[0].id;
+  const filasDe = async (dia) => (await consultas.findByFecha(dia)).filter((f) => f.resultado === 'actuacion_nueva');
+
+  test('la primera vez que se ve una actuación reciente es novedad real (no es repetición)', async () => {
+    const fecha = diaBogota(2);
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Fijacion estado', anotacion: 'Actuación registrada' }));
+
+    const r = await verificarTodos();
+    expect(r.novedades).toBe(1);
+    const [fila] = await filasDe(diaBogota(0));
+    expect(fila.repeticion).toBe(false);
+  });
+
+  test('al día siguiente la misma actuación se registra como "Actuación nueva" pero marcada como repetición', async () => {
+    const fecha = diaBogota(2);
+    const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+    // Ayer ya se había visto por primera vez.
+    await db.query(`INSERT INTO consulta_externa_diaria (id_expediente, id_radicado_publico, numero_radicado, portal_consultado, fecha_consulta, resultado, observacion, id_usuario)
+      VALUES (1, $1, '123', '${RAMA}', $2, 'actuacion_nueva', $3, $4)`, [rp.id, diaBogota(1), OBS(fecha), await sistemaId()]);
+    await db.query('UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1', [fecha]);
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Fijacion estado', anotacion: 'Actuación registrada' }));
+
+    const r = await verificarTodos();
+    expect(r).toMatchObject({ novedades: 0, registrados: 1 });
+    const [hoy] = await filasDe(diaBogota(0));
+    expect(hoy.repeticion).toBe(true);
+    // El día anterior (la novedad real) no cambia.
+    const [ayer] = await filasDe(diaBogota(1));
+    expect(ayer.repeticion).toBe(false);
+
+    const h = await consultas.historialDeRadicado(rp.id);
+    expect(h.revisiones.map((x) => x.repeticion)).toEqual([true, false]);
+  });
+
+  test('una actuación distinta después de las repeticiones vuelve a ser novedad', async () => {
+    const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+    await db.query('UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1', [diaBogota(2)]);
+    ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+    ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: diaBogota(0), actuacion: 'Auto nuevo', anotacion: 'otro' }));
+
+    const r = await verificarTodos();
+    expect(r.novedades).toBe(1);
+    const [fila] = await filasDe(diaBogota(0));
+    expect(fila.repeticion).toBe(false);
+    expect(rp).toBeTruthy();
+  });
+
+  test('un registro hecho a mano nunca queda como repetición, aunque pida marcarlo desde la API', async () => {
+    const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+    await consultas.create({ id_radicado_publico: rp.id, resultado: 'actuacion_nueva', observacion: 'a mano' }, 1000);
+    const [fila] = await filasDe(diaBogota(0));
+    expect(fila.repeticion).toBe(false);
+  });
+
+  test('las métricas cuentan la actuación nueva una sola vez, no una por día de repetición', async () => {
+    const fecha = diaBogota(2);
+    const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+    const ins = (dia, repeticion) => db.query(`INSERT INTO consulta_externa_diaria
+      (id_expediente, id_radicado_publico, numero_radicado, portal_consultado, fecha_consulta, resultado, observacion, id_usuario, repeticion)
+      VALUES (1, $1, '123', '${RAMA}', $2, 'actuacion_nueva', $3, 1000, $4)`, [rp.id, dia, OBS(fecha), repeticion]);
+    await ins(diaBogota(3), false);
+    await ins(diaBogota(2), true);
+    await ins(diaBogota(1), true);
+    await ins(diaBogota(0), true);
+
+    const metricas = require('../../src/repositories/metricas');
+    const { consultas: c } = await metricas.obtener({ meses: 2 });
+    expect(c.resultados_30d.find((x) => x.nombre === 'actuacion_nueva').total).toBe(1);
+    expect(c.actuaciones_nuevas_por_mes.reduce((s, m) => s + Number(m.total ?? m.valor ?? 0), 0)).toBe(1);
+  });
+});
+
+// La migración rellena lo que ya estaba guardado cuando se crea la columna (una sola vez).
+test('la migración marca como repetición las filas ya guardadas con la misma actuación, y deja intacta la primera', async () => {
+  await db.exec('ALTER TABLE consulta_externa_diaria DROP COLUMN repeticion');
+  const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+  const ins = (dia, resultado, obs) => db.query(`INSERT INTO consulta_externa_diaria
+    (id_expediente, id_radicado_publico, numero_radicado, fecha_consulta, resultado, observacion, id_usuario)
+    VALUES (1, $1, '123', $2, $3, $4, 1000)`, [rp.id, dia, resultado, obs]);
+  await ins('2026-10-22', 'actuacion_nueva', 'misma');
+  await ins('2026-10-23', 'actuacion_nueva', 'misma');
+  await ins('2026-10-26', 'actuacion_nueva', 'misma');
+  await ins('2026-10-24', 'actuacion_nueva', 'otra distinta');
+  await ins('2026-10-25', 'sin_movimiento', 'misma');
+
+  await db.exec(migrationHistorial);
+  const { rows } = await db.query('SELECT fecha_consulta::text AS f, resultado, repeticion FROM consulta_externa_diaria ORDER BY fecha_consulta');
+  expect(rows).toEqual([
+    { f: '2026-10-22', resultado: 'actuacion_nueva', repeticion: false },
+    { f: '2026-10-23', resultado: 'actuacion_nueva', repeticion: true },
+    { f: '2026-10-24', resultado: 'actuacion_nueva', repeticion: false },
+    { f: '2026-10-25', resultado: 'sin_movimiento', repeticion: false },
+    { f: '2026-10-26', resultado: 'actuacion_nueva', repeticion: true },
+  ]);
+
+  // Correrla otra vez no pisa lo registrado después (idempotente).
+  await db.query(`UPDATE consulta_externa_diaria SET repeticion = false WHERE fecha_consulta = '2026-10-26'`);
+  await db.exec(migrationHistorial);
+  expect((await db.query(`SELECT repeticion FROM consulta_externa_diaria WHERE fecha_consulta = '2026-10-26'`)).rows[0].repeticion).toBe(false);
 });

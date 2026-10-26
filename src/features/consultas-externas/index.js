@@ -4,6 +4,8 @@ const router  = express.Router();
 const slices  = [
   require('./agregar-seguimiento'),
   require('./configurar-seguimiento'),
+  require('./cambiar-revision'),
+  require('./historial-radicado'),
   require('./list-radicados'),
   require('./download-pdf'),
   require('./list-consultas'),

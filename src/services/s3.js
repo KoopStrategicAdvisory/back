@@ -74,6 +74,17 @@ async function uploadBuffer({ key, body, contentType, metadata }) {
   return { key };
 }
 
+// Contenido completo de un objeto (para PDFs ya subidos que hay que leer, p. ej.
+// contar sus paginas) — a diferencia de getSignedDownloadUrl, que entrega un
+// enlace para que el navegador lo descargue por su cuenta.
+async function getObjectBuffer({ key }) {
+  ensureConfigured();
+  const res = await client.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+  const partes = [];
+  for await (const parte of res.Body) partes.push(parte);
+  return Buffer.concat(partes);
+}
+
 async function listObjects({ prefix, maxKeys = 50 }) {
   console.log('[listObjects] Input prefix:', prefix, 'maxKeys:', maxKeys);
   ensureConfigured();
@@ -233,6 +244,7 @@ async function claimFolder({ prefix, clientId, documentNumber }) {
 
 module.exports = {
   uploadBuffer,
+  getObjectBuffer,
   listObjects,
   getSignedDownloadUrl,
   deleteObject,

@@ -3,3 +3,6 @@
 
 # Los reportes HTML de las pruebas se regeneran en cada corrida
 reports/
+
+# caché de la importación de normas
+scripts/normas/.cache/

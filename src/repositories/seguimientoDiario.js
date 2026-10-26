@@ -68,4 +68,46 @@ async function configurar(id, modalidad, userId) {
   });
 }
 
-module.exports = { configurar, agregar };
+// Cambia DÓNDE se revisa un proceso que ya está en la lista diaria (otro portal) y/o CÓMO (manual o automática).
+// Lo ya revisado no se reescribe: el seguimiento en el portal anterior se cierra hoy (sus constancias siguen diciendo
+// el portal donde se revisó) y se abre uno nuevo en el portal elegido, con el mismo radicado.
+async function cambiarRevision(id, { organismo, modalidad }, userId) {
+  if (!PORTALES.includes(organismo)) throw new AppError(400, 'Selecciona un portal de consulta válido.');
+  return withUser(userId, async (tx) => {
+    const { rows: radicados } = await tx.query(`
+      SELECT rp.*, e.numero_radicado_despacho FROM expediente_radicado_publico rp
+      JOIN expediente e ON e.id = rp.id_expediente
+      WHERE rp.id = $1 AND rp.active AND e.active FOR UPDATE OF rp
+    `, [id]);
+    const actual = radicados[0];
+    if (!actual) throw new AppError(404, 'El radicado o su expediente ya no está activo.');
+    const { rows: [periodo] } = await tx.query('SELECT modalidad FROM seguimiento_diario WHERE id_radicado_publico = $1 AND hasta IS NULL', [id]);
+    if (!periodo) throw new AppError(400, 'Este proceso no está en la consulta diaria. Agrégalo primero.');
+
+    // Sin decirlo: se conserva la modalidad; la automática solo existe en Rama Judicial.
+    const nuevaModalidad = modalidad || (organismo === RAMA ? periodo.modalidad : 'manual');
+    if (nuevaModalidad === 'automatica' && organismo !== RAMA)
+      throw new AppError(400, 'La revisión automática solo está disponible para Rama Judicial.');
+    if (nuevaModalidad === 'automatica') {
+      const externo = actual.numero_radicado_despacho?.trim();
+      if (!externo || actual.numero_radicado.trim() !== externo)
+        throw new AppError(400, 'La revisión automática debe usar el radicado del juzgado/despacho registrado en el expediente.');
+    }
+    if (organismo === actual.organismo && nuevaModalidad === periodo.modalidad) return { id_radicado_publico: Number(id), sin_cambios: true };
+
+    // Mismo portal: solo cambia la modalidad. Otro portal: el radicado se pasa a ese portal (o se reactiva si ya existía).
+    let idDestino = Number(id);
+    if (organismo !== actual.organismo) {
+      const { rows: [destino] } = await tx.query(`
+        INSERT INTO expediente_radicado_publico (id_expediente, organismo, numero_radicado)
+        VALUES ($1, $2, $3) ON CONFLICT (id_expediente, organismo, numero_radicado)
+        DO UPDATE SET active = true RETURNING id`, [actual.id_expediente, organismo, actual.numero_radicado]);
+      idDestino = Number(destino.id);
+      await guardarPeriodo(tx, id, null, userId);
+    }
+    const nuevo = await guardarPeriodo(tx, idDestino, nuevaModalidad, userId);
+    return { ...nuevo, id_radicado_publico: idDestino };
+  });
+}
+
+module.exports = { configurar, agregar, cambiarRevision };

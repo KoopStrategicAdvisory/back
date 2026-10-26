@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
 const validate = require('../../middleware/validate');
 const { expedientes } = require('../../repositories');
+const notificar = require('../../services/notificacionesCorreo');
 
 const rules = [
   body('numero_de_expediente').trim().notEmpty().withMessage('El número de expediente es requerido.'),
@@ -27,6 +28,8 @@ const rules = [
     .isLength({ max: 255 }).withMessage('La contraparte no puede superar los 255 caracteres.'),
   body('correo_juzgado').trim().notEmpty().withMessage('El correo del juzgado/entidad es requerido.')
     .isEmail().withMessage('El correo del juzgado/entidad no es válido.'),
+  body('correo_contraparte').optional({ checkFalsy: true }).trim().isEmail()
+    .withMessage('El correo de la contraparte no es válido.'),
   body('direccion_juzgado').optional({ checkFalsy: true }).trim().isLength({ max: 255 })
     .withMessage('La dirección del juzgado no puede superar los 255 caracteres.'),
   body('id_estado_proceso').optional().isInt({ min: 1 }),
@@ -46,6 +49,8 @@ async function handler(req, res, next) {
     } catch (e) {
       console.error('[EXPEDIENTES] no se pudieron generar etapas automaticas para', row.id, ':', e.message);
     }
+    // Aviso por correo al cliente, sin esperar (si falla, el expediente queda creado igual).
+    notificar.expedienteCreado(row, req.user.sub);
     res.status(201).json(row);
   } catch (err) { next(err); }
 }

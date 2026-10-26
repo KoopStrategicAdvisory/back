@@ -103,6 +103,23 @@ describe('POST /documentos', () => {
     );
   });
 
+  it('un documento nuevo nace visible para el cliente (regla general) si no se dice lo contrario', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
+    repos.documentos.create.mockResolvedValue(DOCUMENTO);
+    await subir(lawyerToken());
+    expect(repos.documentos.create).toHaveBeenCalledWith(expect.objectContaining({ visibilidad_cliente: true }), '2');
+  });
+
+  it('si quien lo sube desmarca "visible para el cliente", queda solo para el equipo', async () => {
+    repos.expedientes.findById.mockResolvedValue(EXPEDIENTE);
+    repos.documentos.create.mockResolvedValue(DOCUMENTO);
+    await subir(lawyerToken(), { id_expediente: '4', id_tipo_documento: '1', visibilidad_cliente: 'false' });
+    expect(repos.documentos.create).toHaveBeenCalledWith(expect.objectContaining({ visibilidad_cliente: false }), '2');
+    repos.documentos.create.mockClear();
+    await subir(lawyerToken(), { id_expediente: '4', id_tipo_documento: '1', visibilidad_cliente: 'true' });
+    expect(repos.documentos.create).toHaveBeenCalledWith(expect.objectContaining({ visibilidad_cliente: true }), '2');
+  });
+
   it('returns 400 when no file is attached', async () => {
     const res = await subir(adminToken(), { id_expediente: '4', id_tipo_documento: '1' }, { archivo: false });
     expect(res.status).toBe(400);

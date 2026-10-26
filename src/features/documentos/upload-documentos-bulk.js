@@ -1,4 +1,5 @@
 'use strict';
+const { visibleParaElCliente } = require('../../services/visibilidadDocumento');
 const multer  = require('multer');
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
@@ -7,6 +8,8 @@ const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
 const { documentos, expedientes } = require('../../repositories');
 const { uploadBuffer, documentoPrefix } = require('../../services/s3');
+const { contarPaginasPdf, esPdf } = require('../../services/pdfPaginas');
+const { nombreArchivoUtf8 } = require('../../utils/nombreArchivo');
 
 // Subida en lote: en expedientes grandes, subir de a un documento a la vez
 // (POST / con un solo 'file') es lento. Aqui se manda un lote de archivos
@@ -39,7 +42,7 @@ async function handler(req, res, next) {
     const idEtapa = req.body.id_expediente_etapa ? Number(req.body.id_expediente_etapa) : undefined;
     const descripcion = req.body.descripcion || undefined;
     const fechaDocumento = req.body.fecha_documento || undefined;
-    const visibilidadCliente = req.body.visibilidad_cliente === 'true' || req.body.visibilidad_cliente === true;
+    const visibilidadCliente = visibleParaElCliente(req.body.visibilidad_cliente);
     const prefix = documentoPrefix(expediente.numero_de_expediente);
 
     const creados = [];
@@ -49,7 +52,8 @@ async function handler(req, res, next) {
     // subido; el que fallo se reporta aparte para reintentarlo solo.
     for (const file of req.files) {
       try {
-        const safeName = sanitizeFileName(file.originalname);
+        const nombreOriginal = nombreArchivoUtf8(file.originalname);
+        const safeName = sanitizeFileName(nombreOriginal);
         const key = `${prefix}/${Date.now()}-${safeName}`;
         await uploadBuffer({
           key,
@@ -61,18 +65,19 @@ async function handler(req, res, next) {
           id_expediente: idExpediente,
           id_tipo_documento: idTipoDocumento,
           id_expediente_etapa: idEtapa,
-          nombre_archivo: file.originalname,
-          titulo: file.originalname,
+          nombre_archivo: nombreOriginal,
+          titulo: nombreOriginal,
           descripcion,
           url_storage: key,
           mime_type: file.mimetype,
           tamano_bytes: file.size,
           fecha_documento: fechaDocumento,
           visibilidad_cliente: visibilidadCliente,
+          num_paginas: esPdf({ mime_type: file.mimetype, nombre_archivo: nombreOriginal }) ? await contarPaginasPdf(file.buffer) : null,
         }, req.user.sub);
         creados.push(row);
       } catch (e) {
-        errores.push({ nombre_archivo: file.originalname, message: e.message });
+        errores.push({ nombre_archivo: nombreArchivoUtf8(file.originalname), message: e.message });
       }
     }
 

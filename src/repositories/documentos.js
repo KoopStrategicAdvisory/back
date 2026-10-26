@@ -37,8 +37,8 @@ async function create(data, userId) {
       INSERT INTO documentos
         (id_expediente, id_tipo_documento, nombre_archivo, titulo, descripcion,
          url_storage, mime_type, tamano_bytes, fecha_documento,
-         id_usuario_carga, id_expediente_etapa, visibilidad_cliente)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         id_usuario_carga, id_expediente_etapa, visibilidad_cliente, num_paginas)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
       RETURNING *
     `, [
       data.id_expediente,
@@ -53,6 +53,7 @@ async function create(data, userId) {
       userId,
       data.id_expediente_etapa ?? null,
       data.visibilidad_cliente ?? false,
+      data.num_paginas ?? null,
     ]);
     return rows[0];
   });
@@ -85,4 +86,30 @@ async function softDelete(id, userId) {
   });
 }
 
-module.exports = { findAll, findById, create, update, softDelete };
+// PDFs que todavia no tienen su numero de paginas (los subidos antes de que
+// existiera la columna) — de a un lote, para contarlos sin saturar S3.
+async function findPdfsSinPaginas(limit = 15) {
+  const db = await getDb();
+  const { rows } = await db.query(
+    `SELECT id, url_storage FROM documentos
+     WHERE active AND num_paginas IS NULL AND url_storage IS NOT NULL
+       AND (mime_type = 'application/pdf' OR nombre_archivo ILIKE '%.pdf')
+     ORDER BY id LIMIT $1`, [limit]);
+  return rows;
+}
+
+async function countPdfsSinPaginas() {
+  const db = await getDb();
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM documentos
+     WHERE active AND num_paginas IS NULL AND url_storage IS NOT NULL
+       AND (mime_type = 'application/pdf' OR nombre_archivo ILIKE '%.pdf')`);
+  return rows[0].n;
+}
+
+async function setNumPaginas(id, numPaginas) {
+  const db = await getDb();
+  await db.query('UPDATE documentos SET num_paginas = $2 WHERE id = $1', [id, numPaginas]);
+}
+
+module.exports = { findAll, findById, create, update, softDelete, findPdfsSinPaginas, countPdfsSinPaginas, setNumPaginas };

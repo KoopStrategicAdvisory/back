@@ -31,7 +31,7 @@ async function findAll({ active = true, limit = 50, offset = 0 } = {}) {
 async function findEquipo(rolesEquipo) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT u.id, u.nombre, u.email, json_agg(json_build_object('id', r.id, 'nombre', r.nombre) ORDER BY r.nombre) AS roles
+    SELECT u.id, u.nombre, u.email, u.foto_url, json_agg(json_build_object('id', r.id, 'nombre', r.nombre) ORDER BY r.nombre) AS roles
     FROM users u
     JOIN user_rol ur ON ur.id_usuario = u.id
     JOIN roles r     ON r.id = ur.id_rol AND r.active = TRUE
@@ -184,7 +184,7 @@ async function update(id, data, userId) {
       'direccion_notificacion','ciudad','departamento','pais','tarjeta_profesional',
       'numero_tarjeta_prof','fecha_expedicion_tp','especialidades','cargo','id_supervisor',
       'fecha_ingreso','fecha_retiro','tarifa_hora','moneda_tarifa','firma_digital_url',
-      'foto_url','zona_horaria','idioma_preferido','active','must_change_password',
+      'foto_url','zona_horaria','idioma_preferido','active','must_change_password','preferencias',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);

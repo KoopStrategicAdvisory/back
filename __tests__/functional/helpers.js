@@ -30,6 +30,9 @@ function makeApp() {
   app.use('/api/tareas',         require(src('features/tareas')));
   app.use('/api/actuaciones',    require(src('features/actuaciones')));
   app.use('/api/notificaciones', require(src('features/notificaciones')));
+  app.use('/api/avisos',         require(src('features/avisos')));
+  app.use('/api/metricas',       require(src('features/metricas')));
+  app.use('/api/calendario',     require(src('features/calendario')));
   app.use('/api/audiencias',     require(src('features/audiencias')));
   app.use('/api/documentos',     require(src('features/documentos')));
   app.use('/api/financiero',     require(src('features/financiero')));

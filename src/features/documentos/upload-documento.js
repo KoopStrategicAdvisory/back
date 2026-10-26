@@ -1,4 +1,5 @@
 'use strict';
+const { visibleParaElCliente } = require('../../services/visibilidadDocumento');
 const multer  = require('multer');
 const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
@@ -7,6 +8,8 @@ const validate = require('../../middleware/validate');
 const AppError = require('../../errors/AppError');
 const { documentos, expedientes } = require('../../repositories');
 const { uploadBuffer, documentoPrefix } = require('../../services/s3');
+const { contarPaginasPdf, esPdf } = require('../../services/pdfPaginas');
+const { nombreArchivoUtf8 } = require('../../utils/nombreArchivo');
 
 // Antes este endpoint solo creaba la fila en `documentos` esperando que el
 // cliente ya hubiera subido el archivo a algun lado y mandara 'url_storage'
@@ -37,7 +40,8 @@ async function handler(req, res, next) {
     const expediente = await expedientes.findById(idExpediente);
     if (!expediente) throw new AppError(404, 'Expediente no encontrado.');
     if (!assertOwnExpediente(req, res, expediente.id_usuario)) return;
-    const safeName = sanitizeFileName(req.file.originalname);
+    const nombreOriginal = nombreArchivoUtf8(req.file.originalname);
+    const safeName = sanitizeFileName(nombreOriginal);
     const key = `${documentoPrefix(expediente.numero_de_expediente)}/${Date.now()}-${safeName}`;
 
     await uploadBuffer({
@@ -51,14 +55,15 @@ async function handler(req, res, next) {
       id_expediente: idExpediente,
       id_tipo_documento: Number(req.body.id_tipo_documento),
       id_expediente_etapa: req.body.id_expediente_etapa ? Number(req.body.id_expediente_etapa) : undefined,
-      nombre_archivo: req.file.originalname,
+      nombre_archivo: nombreOriginal,
       titulo: req.body.titulo || undefined,
       descripcion: req.body.descripcion || undefined,
       url_storage: key,
       mime_type: req.file.mimetype,
       tamano_bytes: req.file.size,
       fecha_documento: req.body.fecha_documento || undefined,
-      visibilidad_cliente: req.body.visibilidad_cliente === 'true' || req.body.visibilidad_cliente === true,
+      visibilidad_cliente: visibleParaElCliente(req.body.visibilidad_cliente),
+      num_paginas: esPdf({ mime_type: req.file.mimetype, nombre_archivo: nombreOriginal }) ? await contarPaginasPdf(req.file.buffer) : null,
     }, req.user.sub);
 
     res.status(201).json(row);

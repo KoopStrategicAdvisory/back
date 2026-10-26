@@ -12,13 +12,19 @@ const audiencias   = require('./audiencias');
 const documentos   = require('./documentos');
 const financiero   = require('./financiero');
 const kanban       = require('./kanban');
+const avisos       = require('./avisos');
+const metricas     = require('./metricas');
 const colaboracion = require('./colaboracion');
 const auditoria    = require('./auditoria');
 const consultasExternas = require('./consultasExternas');
 const radicadosPublicos = require('./radicadosPublicos');
 const calendario   = require('./calendario');
+const busqueda     = require('./busqueda');
+const normas       = require('./normas');
 
 module.exports = {
+  busqueda,
+  normas,
   catalogos,
   users,
   clientes,
@@ -31,6 +37,8 @@ module.exports = {
   documentos,
   financiero,
   kanban,
+  avisos,
+  metricas,
   colaboracion,
   auditoria,
   consultasExternas,

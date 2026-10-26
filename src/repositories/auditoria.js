@@ -23,7 +23,7 @@ async function findAll({ tabla, id_registro, id_usuario, id_expediente, desde, h
   const db = await getDb();
   const { vals, where } = condiciones({ tabla, id_registro, id_usuario, id_expediente, desde, hasta });
   const { rows } = await db.query(
-    `SELECT a.*, u.nombre AS nombre_usuario, t.id_expediente, e.numero_de_expediente
+    `SELECT a.*, u.nombre AS nombre_usuario, u.foto_url AS foto_usuario, t.id_expediente, e.numero_de_expediente
      FROM auditoria a
      LEFT JOIN users u ON u.id = a.id_usuario
      ${JOIN_EXPEDIENTE}

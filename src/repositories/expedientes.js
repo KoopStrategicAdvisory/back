@@ -8,6 +8,17 @@ const { getDb, withUser } = require('../db/client');
 // seguimiento_diario, no borra nada; se puede volver a agregar despues si
 // hiciera falta). Nadie tiene que acordarse de hacerlo aparte.
 const ESTADOS_QUE_RETIRAN_SEGUIMIENTO = ['Terminado por sentencia', 'Archivado', 'Ganado', 'Perdido'];
+// Estados en los que el proceso ya terminó y no requiere revisión: es lo que oculta "Ocultar terminados" en las listas.
+const ESTADOS_TERMINADOS = ['Terminado por sentencia', 'Archivado', 'Ganado', 'Perdido', 'Conciliado', 'Desistido'];
+const condicionSinTerminados = (vals) => {
+  vals.push(ESTADOS_TERMINADOS);
+  return `NOT EXISTS (SELECT 1 FROM estado_proceso ept WHERE ept.id = e.id_estado_proceso AND ept.nombre = ANY($${vals.length}::text[]))`;
+};
+
+// Folios = suma de las paginas de los PDFs del expediente (documentos.num_paginas,
+// se cuenta al subir cada PDF). pdfs_sin_contar son los PDFs anteriores a esa
+// columna, que aun no se han contado.
+const ES_PDF = "(d.mime_type = 'application/pdf' OR d.nombre_archivo ILIKE '%.pdf')";
 
 const BASE_SELECT = `
   SELECT
@@ -20,7 +31,10 @@ const BASE_SELECT = `
     sp.nombre                              AS nombre_subtipo_proceso,
     pre.nombre                             AS nombre_tipo_pretension,
     u.nombre                               AS nombre_usuario,
-    u.email                                AS email_usuario
+    u.email                                AS email_usuario,
+    (SELECT COUNT(*)::int FROM documentos d WHERE d.id_expediente = e.id AND d.active AND ${ES_PDF}) AS total_pdfs,
+    (SELECT COALESCE(SUM(d.num_paginas), 0)::int FROM documentos d WHERE d.id_expediente = e.id AND d.active AND ${ES_PDF}) AS total_folios,
+    (SELECT COUNT(*)::int FROM documentos d WHERE d.id_expediente = e.id AND d.active AND ${ES_PDF} AND d.num_paginas IS NULL) AS pdfs_sin_contar
   FROM expediente e
   LEFT JOIN clientes   c   ON c.id   = e.id_cliente
   LEFT JOIN contraparte cp ON cp.id  = e.id_contraparte
@@ -33,9 +47,18 @@ const BASE_SELECT = `
   LEFT JOIN users u ON u.id = e.id_usuario
 `;
 
+// Orden por el NÚMERO del expediente (KOOP-AÑO-SECUENCIA), no por el texto: así el 2 va antes que el 10.
+// Sin `orden` se conserva el de siempre (los últimos creados primero).
+function ordenSql(orden) {
+  if (orden !== 'asc' && orden !== 'desc') return 'e.id DESC';
+  const d = orden === 'asc' ? 'ASC' : 'DESC';
+  return `NULLIF(substring(e.numero_de_expediente from '^KOOP-(\\d{4})-'), '')::int ${d} NULLS LAST,`
+    + ` NULLIF(substring(e.numero_de_expediente from '-(\\d+)$'), '')::int ${d} NULLS LAST, e.id ${d}`;
+}
+
 async function findAll({
-  active = true, id_usuario, id_cliente, id_estado_proceso,
-  search, con_radicado = false, limit = 20, offset = 0,
+  active = true, id_usuario, id_cliente, id_estado_proceso, id_tipo_proceso,
+  search, con_radicado = false, limit = 20, offset = 0, orden, ocultar_terminados = false,
 } = {}) {
   const db  = await getDb();
   const vals = [active];
@@ -45,20 +68,22 @@ async function findAll({
   if (id_usuario)       { vals.push(id_usuario);       conds.push(`e.id_usuario = $${vals.length}`); }
   if (id_cliente)       { vals.push(id_cliente);       conds.push(`e.id_cliente = $${vals.length}`); }
   if (id_estado_proceso){ vals.push(id_estado_proceso); conds.push(`e.id_estado_proceso = $${vals.length}`); }
+  if (id_tipo_proceso)  { vals.push(id_tipo_proceso);  conds.push(`combo.id_tipo_proceso = $${vals.length}`); }
+  if (ocultar_terminados) conds.push(condicionSinTerminados(vals));
   if (search) {
     vals.push(`%${search}%`);
     const p = vals.length;
-    conds.push(`(e.numero_de_expediente ILIKE $${p} OR e.numero_radicado_despacho ILIKE $${p} OR c.nombre ILIKE $${p} OR e.contraparte ILIKE $${p} OR cp.nombre ILIKE $${p})`);
+    conds.push(`(e.numero_de_expediente ILIKE $${p} OR e.numero_radicado_despacho ILIKE $${p} OR c.nombre ILIKE $${p} OR e.contraparte ILIKE $${p} OR cp.nombre ILIKE $${p} OR tp.nombre ILIKE $${p} OR sp.nombre ILIKE $${p} OR pre.nombre ILIKE $${p})`);
   }
 
   const { rows } = await db.query(
-    `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY e.id DESC LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
+    `${BASE_SELECT} WHERE ${conds.join(' AND ')} ORDER BY ${ordenSql(orden)} LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
     [...vals, limit, offset]
   );
   return rows;
 }
 
-async function count({ active = true, id_usuario, id_cliente, id_estado_proceso, search, con_radicado = false } = {}) {
+async function count({ active = true, id_usuario, id_cliente, id_estado_proceso, id_tipo_proceso, search, con_radicado = false, ocultar_terminados = false } = {}) {
   const db  = await getDb();
   const vals = [active];
   const conds = ['e.active = $1'];
@@ -66,16 +91,22 @@ async function count({ active = true, id_usuario, id_cliente, id_estado_proceso,
   if (id_usuario)       { vals.push(id_usuario);       conds.push(`e.id_usuario = $${vals.length}`); }
   if (id_cliente)       { vals.push(id_cliente);       conds.push(`e.id_cliente = $${vals.length}`); }
   if (id_estado_proceso){ vals.push(id_estado_proceso); conds.push(`e.id_estado_proceso = $${vals.length}`); }
+  if (id_tipo_proceso)  { vals.push(id_tipo_proceso);  conds.push(`combo.id_tipo_proceso = $${vals.length}`); }
+  if (ocultar_terminados) conds.push(condicionSinTerminados(vals));
   if (search) {
     vals.push(`%${search}%`);
     const p = vals.length;
-    conds.push(`(e.numero_de_expediente ILIKE $${p} OR e.numero_radicado_despacho ILIKE $${p} OR c.nombre ILIKE $${p} OR e.contraparte ILIKE $${p} OR cp.nombre ILIKE $${p})`);
+    conds.push(`(e.numero_de_expediente ILIKE $${p} OR e.numero_radicado_despacho ILIKE $${p} OR c.nombre ILIKE $${p} OR e.contraparte ILIKE $${p} OR cp.nombre ILIKE $${p} OR tp.nombre ILIKE $${p} OR sp.nombre ILIKE $${p} OR pre.nombre ILIKE $${p})`);
   }
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS total
      FROM expediente e
      LEFT JOIN clientes c ON c.id = e.id_cliente
      LEFT JOIN contraparte cp ON cp.id = e.id_contraparte
+     LEFT JOIN tipo_proc_subtipo_proc_tipo_pre combo ON combo.id = e.id_tipo_proc_subtipo_proc_tipo_pre
+     LEFT JOIN tipo_proceso tp ON tp.id = combo.id_tipo_proceso
+     LEFT JOIN subtipo_proceso sp ON sp.id = combo.id_subtipo_proceso
+     LEFT JOIN tipo_pretension pre ON pre.id = combo.id_tipo_pretension
      WHERE ${conds.join(' AND ')}`,
     vals
   );
@@ -112,8 +143,8 @@ async function create(data, userId) {
       INSERT INTO expediente
         (id_usuario, numero_de_expediente, numero_radicado_despacho, id_cliente, id_calidad_usuario,
          id_tipo_proc_subtipo_proc_tipo_pre, contraparte,
-         juzgado_o_autoridad_que_conoce, correo_juzgado, direccion_juzgado, id_estado_proceso)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         juzgado_o_autoridad_que_conoce, correo_juzgado, direccion_juzgado, id_estado_proceso, correo_contraparte)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       RETURNING *
     `, [
       userId,
@@ -127,6 +158,7 @@ async function create(data, userId) {
       data.correo_juzgado ?? null,
       data.direccion_juzgado ?? null,
       data.id_estado_proceso ?? null,
+      data.correo_contraparte ?? null,
     ]);
     return rows[0];
   });
@@ -137,7 +169,7 @@ async function update(id, data, userId) {
     const allowed = [
       'numero_de_expediente','numero_radicado_despacho','id_usuario',
       'id_cliente','id_calidad_usuario','id_tipo_proc_subtipo_proc_tipo_pre',
-      'contraparte','juzgado_o_autoridad_que_conoce','correo_juzgado','direccion_juzgado','id_estado_proceso','active',
+      'contraparte','juzgado_o_autoridad_que_conoce','correo_juzgado','direccion_juzgado','id_estado_proceso','correo_contraparte','active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
@@ -362,4 +394,5 @@ module.exports = {
   findEtapas, findEtapaById, createEtapa, updateEtapa, softDeleteEtapa,
   generateEtapasFromPlantilla,
   ESTADOS_QUE_RETIRAN_SEGUIMIENTO,
+  ESTADOS_TERMINADOS,
 };

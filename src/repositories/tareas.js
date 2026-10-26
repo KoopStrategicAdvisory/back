@@ -1,5 +1,6 @@
 'use strict';
 const { getDb, withUser } = require('../db/client');
+const AppError = require('../errors/AppError');
 
 const BASE_SELECT = `
   SELECT t.*,
@@ -8,7 +9,9 @@ const BASE_SELECT = `
          ua.nombre AS nombre_asignado,
          ua.email  AS email_asignado,
          uc.nombre AS nombre_creador,
-         e.numero_de_expediente
+         e.numero_de_expediente,
+         (SELECT COUNT(*)::int FROM checklist_tarea c WHERE c.id_tarea = t.id AND c.active) AS checklist_total,
+         (SELECT COUNT(*)::int FROM checklist_tarea c WHERE c.id_tarea = t.id AND c.active AND NOT c.completado) AS checklist_pendientes
   FROM tareas t
   LEFT JOIN prioridad p    ON p.id  = t.id_prioridad
   LEFT JOIN estado_tarea et ON et.id = t.id_estado_tarea
@@ -25,7 +28,7 @@ const BASE_SELECT = `
 // sean de un expediente de otro colega (delegar una tarea tiene que funcionar).
 function armarFiltros({
   active = true, id_expediente, id_expediente_etapa, id_expediente_in, alcance,
-  id_usuario_asignado, id_estado_tarea, vencidas, fecha_desde, fecha_hasta,
+  id_usuario_asignado, id_estado_tarea, vencidas, fecha_desde, fecha_hasta, excluir_completadas,
 } = {}) {
   const vals = [active];
   const conds = ['t.active = $1'];
@@ -45,6 +48,14 @@ function armarFiltros({
   // "Vencida" solo tiene sentido para una tarea que sigue abierta: una tarea Completada o
   // Cancelada con fecha_limite pasada no es una tarea vencida pendiente de atender.
   if (vencidas)            { conds.push(`t.fecha_limite < now() AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre IN ('Completada','Cancelada'))`); }
+  // Agenda del dia/semana: es para lo que esta corriendo. Una tarea terminada
+  // (Completada), descartada (Cancelada) o ya confirmada como realizada no es
+  // algo pendiente por atender — se deja de mostrar ahi (sigue intacta en
+  // Tareas/Kanban y en el historico).
+  if (excluir_completadas) {
+    conds.push(`t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre ILIKE '%complet%' OR nombre ILIKE '%cancel%')`);
+    conds.push('t.fecha_confirmacion_realizada IS NULL');
+  }
   return { vals, conds };
 }
 
@@ -71,6 +82,28 @@ async function findById(id) {
   const db = await getDb();
   const { rows } = await db.query(`${BASE_SELECT} WHERE t.id = $1`, [id]);
   return rows[0] ?? null;
+}
+
+// Tareas con fecha límite entre hoy y dentro de `dias` días, sin terminar, con responsable y a las que
+// todavía no se les avisó por correo para esa fecha límite (ver tareas-aviso-vencimiento.sql).
+async function findPorVencerSinAviso(hoy, dias) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    ${BASE_SELECT}
+    WHERE t.active = TRUE
+      AND t.id_usuario_asignado IS NOT NULL
+      AND t.fecha_limite BETWEEN $1::date AND ($1::date + $2::int)
+      AND t.fecha_confirmacion_realizada IS NULL
+      AND t.id_estado_tarea NOT IN (SELECT id FROM estado_tarea WHERE nombre ILIKE '%complet%' OR nombre ILIKE '%cancel%' OR nombre ILIKE '%reasign%')
+      AND t.aviso_vencimiento_para IS DISTINCT FROM t.fecha_limite
+    ORDER BY t.fecha_limite ASC, t.id ASC
+  `, [hoy, dias]);
+  return rows;
+}
+
+async function marcarAvisoVencimiento(id) {
+  const db = await getDb();
+  await db.query('UPDATE tareas SET aviso_vencimiento_para = fecha_limite WHERE id = $1', [id]);
 }
 
 async function findMisTareas(id_usuario_asignado) {
@@ -131,8 +164,9 @@ async function create(data, userId) {
       INSERT INTO tareas
         (id_expediente, id_expediente_etapa, id_tarea_plantilla, titulo, descripcion,
          id_usuario_asignado, id_usuario_creador, id_prioridad, id_estado_tarea,
-         origen, fecha_limite, es_hito_preclusivo, observaciones, fecha_completado)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         origen, fecha_limite, es_hito_preclusivo, observaciones, fecha_completado,
+         hora_limite, duracion_minutos)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
       RETURNING *
     `, [
       data.id_expediente ?? null,
@@ -151,6 +185,8 @@ async function create(data, userId) {
       data.es_hito_preclusivo ?? false,
       data.observaciones ?? null,
       fechaCompletado,
+      data.hora_limite ?? null,
+      data.duracion_minutos ?? null,
     ]);
     const tarea = rows[0];
     if (fechaCompletado) await registrarCompletada(tx, tarea, userId, 'INSERT');
@@ -166,7 +202,7 @@ async function update(id, data, userId) {
     // podian quedar en desacuerdo entre si.
     const allowed = [
       'titulo','descripcion','id_usuario_asignado','id_prioridad','id_estado_tarea',
-      'fecha_limite','es_hito_preclusivo','observaciones','active',
+      'fecha_limite','hora_limite','duracion_minutos','es_hito_preclusivo','observaciones','active',
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
@@ -181,6 +217,16 @@ async function update(id, data, userId) {
     let fechaCompletado;
     if (cambiaEstado) {
       fechaCompletado = await fechaCompletadoParaEstado(tx, data.id_estado_tarea);
+      // Una tarea no se puede dar por terminada con ítems del checklist sin tachar.
+      if (fechaCompletado && !previa?.fecha_completado) {
+        const { rows: pend } = await tx.query(
+          `SELECT COUNT(*)::int AS n FROM checklist_tarea WHERE id_tarea = $1 AND active AND NOT completado`,
+          [id]
+        );
+        if (pend[0].n > 0) {
+          throw new AppError(409, `No se puede completar la tarea: faltan ${pend[0].n} ${pend[0].n === 1 ? 'ítem' : 'ítems'} del checklist por tachar.`);
+        }
+      }
       vals.push(fechaCompletado);
       extra = `, fecha_completado = $${vals.length}`;
     }
@@ -208,6 +254,69 @@ async function softDelete(id, userId) {
       await tx.query('UPDATE tarea_kanban_position SET active = FALSE, updated_at = now() WHERE id_tarea = $1 AND active = TRUE', [id]);
     }
     return rows[0] ?? null;
+  });
+}
+
+// "Confirmar terminación" (ver KanbanBoard.jsx): la tarea sigue Completada
+// (eso no cambia), solo queda marcada como confirmada-realizada para que el
+// front la saque de la vista normal de Tareas y la guarde en un histórico —
+// sin depender de en qué tablero/columna de Kanban esté.
+//
+// Deja UN solo registro en auditoria (no un log que crezca con cada clic):
+// quién y cuándo ya quedan en las columnas propias de auditoria
+// (id_usuario/created_at); acá va la foto completa de la tarea en ese
+// momento — qué se hizo, el expediente, si tenía término preclusivo, el
+// checklist y los documentos que se le habían subido — para no tener que ir
+// a buscar esos datos por separado despues si la tarea (o sus checks/adjuntos)
+// cambian más adelante.
+async function confirmarRealizada(id, userId) {
+  return withUser(userId, async (tx) => {
+    // Una tarea con ítems del checklist sin tachar no se puede dar por terminada.
+    const { rows: pend } = await tx.query(
+      `SELECT COUNT(*)::int AS n FROM checklist_tarea WHERE id_tarea = $1 AND active AND NOT completado`,
+      [id]
+    );
+    if (pend[0].n > 0) {
+      throw new AppError(409, `No se puede confirmar la terminación: faltan ${pend[0].n} ${pend[0].n === 1 ? 'ítem' : 'ítems'} del checklist por tachar.`);
+    }
+    const { rows } = await tx.query(
+      `UPDATE tareas SET fecha_confirmacion_realizada = now(), id_usuario_confirmo = $2, updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [id, userId]
+    );
+    const tarea = rows[0];
+    if (!tarea) return null;
+
+    // tx.query directo (no tareas.findChecklist/colaboracion.findAdjuntos):
+    // esas funciones abren su propia conexión con getDb(), y dentro de una
+    // transacción PGlite solo admite una a la vez (deadlock) — mismo motivo
+    // que el resto de este archivo usa siempre tx aquí adentro.
+    const { rows: checklist } = await tx.query(
+      `SELECT titulo, completado FROM checklist_tarea WHERE id_tarea = $1 AND active ORDER BY orden`,
+      [id]
+    );
+    const { rows: documentos } = await tx.query(
+      `SELECT nombre_archivo, id_documento_formal FROM adjunto_tarea
+       WHERE tipo_entidad = 'tarea' AND id_tarea = $1 AND active`,
+      [id]
+    );
+
+    await tx.query(
+      `INSERT INTO auditoria (tabla, operacion, id_registro, id_usuario, datos_despues)
+       VALUES ('tareas', 'UPDATE', $1, $2, $3)`,
+      [id, userId, JSON.stringify({
+        evento: 'confirmada_realizada',
+        titulo: tarea.titulo,
+        descripcion: tarea.descripcion,
+        id_expediente: tarea.id_expediente,
+        es_hito_preclusivo: tarea.es_hito_preclusivo,
+        fecha_limite: tarea.fecha_limite,
+        fecha_completado: tarea.fecha_completado,
+        checklist,
+        documentos,
+      })]
+    );
+    return tarea;
   });
 }
 
@@ -279,7 +388,7 @@ async function softDeleteChecklistItem(id, userId) {
 }
 
 module.exports = {
-  findAll, count, findById, findMisTareas, findProximasVencer,
-  create, update, softDelete,
+  findAll, count, findById, findMisTareas, findProximasVencer, findPorVencerSinAviso, marcarAvisoVencimiento,
+  create, update, softDelete, confirmarRealizada,
   findChecklist, findChecklistById, createChecklistItem, updateChecklistItem, softDeleteChecklistItem,
 };

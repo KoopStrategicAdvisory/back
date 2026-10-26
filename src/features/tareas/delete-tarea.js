@@ -19,6 +19,9 @@ async function handler(req, res, next) {
 
 module.exports = {
   method: 'DELETE', path: '/:id',
-  middleware: [authenticate, requireRoles('admin', 'lawyer')],
+  // Solo el administrador puede eliminar una tarea ya creada (a diferencia de
+  // crearla/editarla, que sigue siendo de todo el equipo) — pedido explicito,
+  // para que borrar algo del trabajo de otro no quede en manos de cualquiera.
+  middleware: [authenticate, requireRoles('admin')],
   handler,
 };

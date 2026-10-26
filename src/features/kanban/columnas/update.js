@@ -16,6 +16,15 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
+    const columna = await kanban.findColumnaById(Number(req.params.id));
+    if (!columna) throw new AppError(404, 'Columna no encontrada.');
+    // El tablero "Mis tareas" (tipo_ambito 'personal', uno por usuario, creado
+    // solo) tiene una columna por cada estado real de tarea — cambiarla
+    // rompe ese enganche. Un tablero personalizado si se puede editar libre.
+    const tablero = await kanban.findTableroById(columna.id_tablero);
+    if (tablero?.tipo_ambito === 'personal') {
+      throw new AppError(409, 'Las columnas de "Mis tareas" no se pueden modificar.');
+    }
     const row = await kanban.updateColumna(Number(req.params.id), req.body, req.user.sub);
     if (!row) throw new AppError(404, 'Columna no encontrada.');
     res.json(row);

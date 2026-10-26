@@ -273,9 +273,10 @@ async function removeEstadoColumna(id, userId) {
 // ── Posiciones Kanban ──────────────────────────────────────────────────────
 
 // Una columna "final" (es_final, p.ej. "Tareas realizadas") solo muestra lo
-// confirmado DENTRO DEL MES en curso — lo de meses anteriores no se borra
-// (la tarea sigue existiendo y sigue completada), simplemente deja de listarse
-// aqui. fecha_movimiento ya se actualiza solo cada vez que la tarjeta entra a
+// confirmado DENTRO DE LA SEMANA EN CURSO (de lunes a domingo, hora de Bogotá) —
+// lo de semanas anteriores no se borra (la tarea sigue existiendo y sigue
+// completada, y la lista de Tareas conserva todo el historial), simplemente
+// deja de listarse aqui. fecha_movimiento ya se actualiza solo cada vez que la tarjeta entra a
 // una columna (ver upsertPosicion), asi que no hace falta ninguna columna nueva.
 async function findPosicionesByColumna(id_columna, { active = true } = {}) {
   const db = await getDb();
@@ -290,8 +291,8 @@ async function findPosicionesByColumna(id_columna, { active = true } = {}) {
     WHERE kp.id_columna = $1 AND kp.active = $2
       AND (
         NOT ck.es_final
-        OR date_trunc('month', kp.fecha_movimiento AT TIME ZONE 'America/Bogota')
-           = date_trunc('month', now() AT TIME ZONE 'America/Bogota')
+        OR date_trunc('week', kp.fecha_movimiento AT TIME ZONE 'America/Bogota')
+           = date_trunc('week', now() AT TIME ZONE 'America/Bogota')
       )
     ORDER BY kp.orden_vertical NULLS LAST
   `, [id_columna, active]);

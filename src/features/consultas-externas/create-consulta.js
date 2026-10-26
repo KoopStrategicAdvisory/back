@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const { authenticate, requireRoles } = require('../../middleware/auth');
 const validate = require('../../middleware/validate');
 const { consultasExternas } = require('../../repositories');
+const notificar = require('../../services/notificacionesCorreo');
 
 const rules = [
   body('id_radicado_publico').isInt({ min: 1 }),
@@ -13,7 +14,10 @@ const rules = [
 
 async function handler(req, res, next) {
   try {
-    const row = await consultasExternas.create(req.body, req.user.sub);
+    // "repeticion" solo la marca la revisión automática: lo que llegue en el cuerpo se ignora.
+    const row = await consultasExternas.create({ ...req.body, repeticion: false }, req.user.sub);
+    // Si el resultado es una novedad, se le avisa por correo al abogado responsable (sin esperar).
+    notificar.consultaExterna(req.body, req.user.sub);
     res.status(201).json(row);
   } catch (err) { next(err); }
 }

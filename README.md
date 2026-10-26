@@ -198,7 +198,7 @@ flowchart TD
 El color de cada tarjeta/columna sale directo del catálogo real de `estado_tarea` (no es un binario hecho/pendiente inventado). Tanto la Lista como el Tablero comparten el mismo hook de datos y el mismo modal de edición — no hay dos formularios distintos que puedan desincronizarse.
 
 Una columna se puede marcar `es_final` (hoy solo "Tareas realizadas", creada sola en todo tablero nuevo, y agregada sola —"backfill"— al primero que abra su dueño en un tablero más viejo que todavía no la tenga). Una columna así:
-- Solo lista lo confirmado **dentro del mes en curso** (`columna_kanban.es_final` + `tarea_kanban_position.fecha_movimiento`, filtrado en `kanban.findPosicionesByColumna`): lo de meses anteriores no se borra, solo deja de listarse ahí.
+- Solo lista lo confirmado **dentro de la semana en curso, de lunes a domingo, hora de Bogotá** (`columna_kanban.es_final` + `tarea_kanban_position.fecha_movimiento`, filtrado en `kanban.findPosicionesByColumna`): lo de semanas anteriores no se borra, solo deja de listarse ahí; la lista de Tareas conserva todo el historial. El tablero personal no vuelve a poner esas tareas en "Completada" (`KanbanBoard.jsx`, `yaArchivada`).
 - Queda **exenta de la reconciliación automática** (`KanbanBoard.jsx`): una tarjeta confirmada no vuelve sola a su columna por estado, aunque el estado real siga siendo Completada.
 
 Al crear o editar cualquier columna, su color es libre (`columna_kanban.color`, hex `#RRGGBB`) — no hay paleta fija, se elige con un selector de color en el formulario.
@@ -274,7 +274,11 @@ El alta sigue este orden: **cliente → expediente identificado por su radicado 
 
 `src/db/seguimiento-diario.sql` se aplica al iniciar. Crea una lista vacía; si existían altas implícitas de la versión anterior (sin usuario), las retira conservando el historial. Respeta las altas explícitas. La fecha de retiro es exclusiva y las fechas se calculan en Bogotá.
 
-API: `POST /api/consultas-externas/seguimientos` recibe `id_expediente`, `organismo` y `modalidad`. `PUT /api/consultas-externas/radicados/:id/seguimiento` con modalidad `null` retira. `POST /api/consultas-externas` registra un resultado del día usando `id_radicado_publico`; el servidor resuelve radicado y portal. Solo admin/roles de abogado.
+**Bitácora por correo.** Cada vez que se genera el PDF (`GET /api/consultas-externas/pdf`) se envía, adjunto, a `koopstrategicadvisory@gmail.com` (cambiable con `BITACORA_CORREO_A`, `no` lo apaga) usando `notificacionesCorreo.bitacoraDiaria`. No depende de `CORREO_EVENTOS`; si el envío falla o tarda más de 10 s, la descarga del PDF sigue igual.
+
+**Historial de cada radicado.** Nada se borra: cada revisión diaria queda en `consulta_externa_diaria` (con el portal donde se hizo), cada período en `seguimiento_diario`, y desde `src/db/historial-radicado.sql` la tabla `radicado_actuacion_externa` guarda TODAS las actuaciones que el portal muestra (la Rama Judicial devuelve la lista completa; antes solo se recordaba la última), sin repetir (`huella`), y marca `carga_inicial` lo que ya existía cuando se empezó a vigilar el radicado (lo posterior es "novedad"). `GET /api/consultas-externas/radicados/:id/historial` reúne, para ese radicado y TODAS sus páginas, el seguimiento, las revisiones y los movimientos del portal. Un mismo radicado puede vigilarse en varias páginas a la vez (p. ej. SIUGJ a mano y Rama Judicial automática): cada página es una fila de la lista con su propia revisión diaria (`POST /seguimientos` con otro `organismo`).
+
+API: `POST /api/consultas-externas/seguimientos` recibe `id_expediente`, `organismo` y `modalidad`. `PUT /api/consultas-externas/radicados/:id/seguimiento` con modalidad `null` retira. `PUT /api/consultas-externas/radicados/:id/revision` (`organismo`, `modalidad` opcional) cambia la página donde se revisa un proceso de la lista: cierra hoy el seguimiento del portal anterior (sus constancias conservan el portal donde se revisó) y abre uno nuevo en el portal elegido, o reactiva el radicado si ya existía allí; la automática solo en Rama Judicial y con el radicado del despacho; sin `modalidad`, se conserva (o pasa a manual si el portal nuevo no es Rama). `POST /api/consultas-externas` registra un resultado del día usando `id_radicado_publico`; el servidor resuelve radicado y portal. Solo admin/roles de abogado.
 
 La consulta automática muestra la última actuación conocida y su fecha de verificación. El abogado debe seleccionar el resultado; el sistema no asume que un texto almacenado sea una novedad.
 
@@ -296,9 +300,35 @@ flowchart TD
     Registro --> Humano["El abogado puede abrir 'Corregir registro'<br/>si algo no coincide con la realidad"]
 ```
 
+**La regla de los 10 días y las repeticiones:** una actuación de los últimos 10 días (hora de Bogotá) siempre sale como `actuacion_nueva`, aunque ya se conociera, para que el equipo no la pierda de vista; por eso se registra un día tras otro. Cada fila lleva `consulta_externa_diaria.repeticion`: `false` el día en que la actuación aparece de verdad (cambia la fecha conocida) y `true` en los días siguientes en que solo se repite. Las repeticiones **no se borran** (cada día queda constancia de la revisión), pero el historial del radicado las pliega en una sola tarjeta, y ni "con novedad" ni las métricas (`resultados_30d`, `actuaciones_nuevas_por_mes`) ni el correo las cuentan como novedad. Solo la revisión automática marca la columna (la API manual la ignora). Al crear la columna, `historial-radicado.sql` marcó una sola vez las filas ya guardadas con el mismo texto que una anterior del mismo radicado.
+
 **Por qué solo Rama Judicial:** se encontró que su portal (`consultaprocesos.ramajudicial.gov.co`) tiene una API JSON pública real detrás del formulario, sin captcha ni login. Fiscalía, SIUGJ y SuperFinanciera sí piden captcha o autenticación, así que sus radicados se siguen revisando a mano como siempre.
 
 **Quién queda como autor del registro automático:** `consulta_externa_diaria.id_usuario` exige un usuario real (no admite NULL), así que `src/db/sistema-usuario.sql` crea una cuenta de servicio (`sistema.rama-judicial@koop.internal`, `active=false`, sin contraseña utilizable — no se puede iniciar sesión con ella) que queda como autora de estos registros. Así la bitácora deja claro cuáles revisiones las generó el sistema y cuáles un abogado real; el abogado puede corregir cualquiera con "Corregir registro" si hace falta.
+
+---
+
+## Flujo 8 — Correos automáticos (plantilla de KOOP + Resend)
+
+Todos los correos salen por el mismo servicio (`src/services/email.js`, Resend) y con la misma plantilla (`src/services/plantillaCorreo.js`): encabezado y pie con el logo, como el Word "Formato escritos Koop". Las dos imágenes viajan dentro del correo (adjuntas en línea, `cid:`), así se ven sin que la aplicación esté publicada. Si cambia el logo o el diseño: `node scripts/correo/generar-imagenes.cjs` y `node scripts/correo/vista-previa.cjs` (deja los 8 correos de ejemplo en `reports/correos/`).
+
+**Todos los avisos de la tabla están APAGADOS por defecto** (solo el correo de confirmar cuenta y el de restablecer contraseña salen siempre). Cada evento se enciende a propósito, con su nombre en `CORREO_EVENTOS` del `.env` (separados por coma, p. ej. `CORREO_EVENTOS=tarea_asignada,tarea_por_vencer`) y reiniciando el backend. Nombres: `expediente_creado`, `tarea_asignada`, `tarea_estado`, `tarea_finalizada`, `consulta_externa`, `tarea_por_vencer`, `revisor_par` y `tablero` (aviso de prueba al mover una tarjeta).
+
+| Evento | Quién lo recibe | Dónde se dispara |
+|---|---|---|
+| Registro en el sistema | La persona que se registra (confirmar cuenta) | `features/auth/register.js` |
+| Creación de un expediente | El cliente (su correo del portal si lo tiene; si no, el de su ficha) | `create-expediente.js` |
+| Nueva tarea asignada | El asignado (también si la reasignan a otra persona) | `create-tarea.js`, `update-tarea.js` |
+| Cambio de estado de una tarea | El asignado y quien la creó | `update-tarea.js` |
+| Finalización de una tarea | Quien la creó, el responsable del expediente y el asignado | `update-tarea.js` |
+| Actualización por consultas externas | El abogado responsable del expediente | `verificarRamaJudicial.js` (solo con una actuación realmente distinta a la conocida) y `create-consulta.js` |
+| Tarea cerca de finalizar | El asignado: vence hoy o en los próximos 2 días | cron diario 7:30 a. m. (`index.js`) |
+| Recordatorio del calendario | Su responsable (o quien lo creó), a la hora marcada o con la anticipación elegida (`aviso_minutos_antes`) | cron **cada minuto** (`index.js` → `enviarRecordatorios`); evento `recordatorio` |
+| Tarea finalizada asignada a un revisor par | El revisor | Plantilla lista (`tareaRevisorPar`), sin disparador todavía |
+
+**Recordatorios:** el asunto lleva el título y el cuándo (`⏰ Título — hoy 3:00 p. m.`) y la vista previa el expediente y el detalle, que es lo que se alcanza a leer en la notificación del celular. Cada uno sale una sola vez (`aviso_enviado_at`); si se cambia la fecha, la hora o el "avisar antes" vuelve a quedar pendiente; sin hora se toma como las 8:00 a. m.; y pasadas 24 horas de su hora ya no se envía. La revisión diaria de "tarea por vencer" (7:30 a. m.) sigue en el código pero apagada: no está en `CORREO_EVENTOS`.
+
+Reglas: el correo **nunca** frena ni rompe la acción (se envía sin esperar y un fallo solo queda en la terminal); a quien hizo la acción no se le avisa de lo suyo; solo a cuentas activas con correo y sin repetidos; sin `RESEND_API_KEY` no se envía nada. El aviso de tareas por vencer se manda **una sola vez por fecha límite** (columna `tareas.aviso_vencimiento_para`; si cambian la fecha, avisa de nuevo). Todo texto que escriben las personas se escapa en la plantilla.
 
 ---
 
