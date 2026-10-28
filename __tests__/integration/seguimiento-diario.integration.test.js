@@ -20,6 +20,8 @@ beforeAll(async () => {
   await db.waitReady;
   await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db/schema.sql'), 'utf8'));
   await db.exec(migration);
+  // El listado de expedientes suma los folios de sus PDFs (documentos.num_paginas).
+  await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db/documentos-paginas.sql'), 'utf8'));
   await db.exec(`INSERT INTO tipo_proceso (id, nombre) VALUES (1, 'Civil');
     INSERT INTO subtipo_proceso (id, nombre) VALUES (1, 'General');
     INSERT INTO tipo_pretension (id, nombre) VALUES (1, 'General');

@@ -32,6 +32,7 @@ const {
 
 let app;
 let lawyerToken;
+let adminToken;
 let lawyerId;
 let expedienteId;
 let tareaId;
@@ -55,6 +56,14 @@ beforeAll(async () => {
   await assignRole(db, lawyer.id, roles.lawyerRoleId);
   lawyerId    = Number(lawyer.id);
   lawyerToken = tokenFor({ id: lawyer.id, nombre: lawyer.nombre, email: lawyer.email, roles: ['abogado'] });
+
+  const admin = await seedUser(db, {
+    nombre: 'Admin Tareas',
+    email:  'admin-tasks@koop.test',
+    password: 'Admin1234!',
+  });
+  await assignRole(db, admin.id, roles.adminRoleId);
+  adminToken = tokenFor({ id: admin.id, nombre: admin.nombre, email: admin.email, roles: ['admin'] });
 
   const cats = await seedTareasCatalogos(db);
   estadoPendienteId  = cats.estadoPendienteId;
@@ -330,11 +339,21 @@ describe('Checklist de tarea', () => {
 // Eliminar tarea
 // ---------------------------------------------------------------------------
 
+// Regla vigente (oct 2026): solo el administrador elimina tareas; el abogado
+// responsable del expediente puede crearlas y editarlas, pero no borrarlas.
 describe('Eliminar tarea', () => {
-  test('DELETE /api/tareas/:id → 204', async () => {
+  test('DELETE /api/tareas/:id por el abogado responsable → 403', async () => {
     const res = await request(app)
       .delete(`/api/tareas/${tareaConExpedienteId}`)
       .set('Authorization', `Bearer ${lawyerToken}`);
+
+    expect(res.status).toBe(403);
+  });
+
+  test('DELETE /api/tareas/:id por el administrador → 204', async () => {
+    const res = await request(app)
+      .delete(`/api/tareas/${tareaConExpedienteId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
 
     expect(res.status).toBe(204);
   });

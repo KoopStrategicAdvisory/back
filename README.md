@@ -45,7 +45,7 @@ Todo se decide **en el servidor** (`src/middleware/clientScope.js`); esconder un
 
 "Equipo" = quien tiene algún rol de staff (`esStaff`). Una cuenta **sin ningún rol** (registro sin activar) tampoco entra a lo interno. Ven todos los expedientes: `admin`, `super_admin`, `socio`, `paralegal` y `secretario` (`VE_TODO_EXPEDIENTES_ROLES`); el resto solo los suyos. El `contador` no ve expedientes: su lugar es finanzas (pantalla pendiente).
 
-**Delegar tareas:** quien recibe una tarea (`id_usuario_asignado`) la ve aunque el expediente sea de un colega y puede cambiar solo `id_estado_tarea` y `observaciones`; el resto lo controla el abogado responsable. Para elegir a quién asignar hay un servicio propio, `GET /users/equipo` (cualquiera del equipo), porque `GET /users` es solo de administradores.
+**Delegar tareas:** quien recibe una tarea (`id_usuario_asignado`) la ve aunque el expediente sea de un colega y puede cambiar solo `id_estado_tarea` y `observaciones`; el resto lo controla el abogado responsable. **Eliminar una tarea** (`DELETE /tareas/:id`) es solo del `admin`: ni el abogado responsable ni el asignado pueden (403). Para elegir a quién asignar hay un servicio propio, `GET /users/equipo` (cualquiera del equipo), porque `GET /users` es solo de administradores.
 
 **Roles:** `emprendedor` está desactivado (`roles.active = false`, migración `roles-emprendedor.sql`, una sola vez) y `POST /users/:id/roles` rechaza roles desactivados. Solo un `super_admin` puede asignar el rol `super_admin`.
 

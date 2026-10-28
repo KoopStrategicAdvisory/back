@@ -353,9 +353,16 @@ describe('Delegar tareas: quien la recibe la ve y la avanza, sin ser dueño del 
     expect(repos.tareas.update).not.toHaveBeenCalled();
   });
 
-  it('el asignado no puede borrar la tarea (solo el responsable del expediente) → 404', async () => {
+  // Regla vigente (oct 2026): solo el administrador elimina tareas.
+  it('el asignado no puede borrar la tarea (solo el administrador) → 403', async () => {
     const res = await request(app).delete('/1').set('Authorization', asignadoToken());
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(403);
+    expect(repos.tareas.softDelete).not.toHaveBeenCalled();
+  });
+
+  it('ni siquiera el abogado responsable del expediente puede borrarla → 403', async () => {
+    const res = await request(app).delete('/1').set('Authorization', lawyerToken());
+    expect(res.status).toBe(403);
     expect(repos.tareas.softDelete).not.toHaveBeenCalled();
   });
 
