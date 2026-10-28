@@ -9,7 +9,7 @@ process.env.REFRESH_TOKEN_SECRET = 'test-refresh-secret';
 process.env.BCRYPT_SALT_ROUNDS   = '1';
 process.env.NODE_ENV             = 'test';
 process.env.FRONTEND_URL         = 'https://koop.test';
-const TODOS_LOS_EVENTOS = 'expediente_creado,tarea_asignada,tarea_estado,tarea_finalizada,consulta_externa,tarea_por_vencer,revisor_par,tablero';
+const TODOS_LOS_EVENTOS = 'expediente_creado,tarea_asignada,tarea_estado,tarea_finalizada,consulta_externa,tarea_por_vencer,revisor_par';
 process.env.CORREO_EVENTOS       = TODOS_LOS_EVENTOS;
 
 jest.mock('../../src/db/client', () => {
@@ -251,38 +251,25 @@ describe('Revisor par', () => {
   });
 });
 
-describe('Aviso de prueba al mover una tarjeta del tablero', () => {
-  async function tableroConColumna() {
-    const t = await request(app).post('/api/kanban/tableros').set('Authorization', `Bearer ${anaToken}`).send({ nombre: 'Tablero de prueba' });
-    const col = await request(app).post(`/api/kanban/tableros/${t.body.id}/columnas`).set('Authorization', `Bearer ${anaToken}`).send({ nombre: 'En revisión' });
-    return { idTablero: t.body.id, idColumna: col.body.id };
-  }
-
+describe('Mover una tarjeta del tablero no avisa a nadie', () => {
+  // Regresión: antes existía un correo "de prueba" (evento "tablero") al mover una tarjeta. Se eliminó;
+  // aunque alguien deje "tablero" en CORREO_EVENTOS, mover tarjetas no manda correo ni deja aviso.
   afterEach(() => { process.env.CORREO_EVENTOS = TODOS_LOS_EVENTOS; });
 
-  test('mover una tarjeta le manda un correo de prueba a quien la movió (y a nadie más)', async () => {
-    const { idTablero, idColumna } = await tableroConColumna();
+  test('el movimiento se guarda y no sale ningún correo ni aviso, aun con todos los eventos encendidos', async () => {
+    process.env.CORREO_EVENTOS = `${TODOS_LOS_EVENTOS},recordatorio,tablero`;
+    const t = await request(app).post('/api/kanban/tableros').set('Authorization', `Bearer ${anaToken}`).send({ nombre: 'Tablero de prueba' });
+    const col = await request(app).post(`/api/kanban/tableros/${t.body.id}/columnas`).set('Authorization', `Bearer ${anaToken}`).send({ nombre: 'En revisión' });
     const id = await nuevaTarea({ titulo: 'Tarjeta que se mueve' });
+    const avisosAntes = (await request(app).get('/api/avisos').set('Authorization', `Bearer ${anaToken}`)).body.items.length;
     const res = await request(app).post('/api/kanban/posiciones').set('Authorization', `Bearer ${anaToken}`)
-      .send({ id_tablero: idTablero, id_columna: idColumna, tipo_entidad: 'tarea', id_tarea: id });
-    expect(res.status).toBe(200);
-    await esperar();
-    const c = enviados();
-    expect(c).toHaveLength(1);
-    expect(c[0]).toMatchObject({ to: 'ana@koop.test', etiqueta: 'Prueba · Tablero' });
-    expect(c[0].subject).toContain('Tarjeta que se mueve');
-    expect(c[0].datos).toEqual(expect.arrayContaining([['Columna destino', 'En revisión']]));
-  });
-
-  test('con el evento "tablero" apagado no se manda nada y el movimiento se guarda igual', async () => {
-    process.env.CORREO_EVENTOS = 'tarea_asignada';
-    const { idTablero, idColumna } = await tableroConColumna();
-    const id = await nuevaTarea({ titulo: 'Sin aviso' });
-    const res = await request(app).post('/api/kanban/posiciones').set('Authorization', `Bearer ${anaToken}`)
-      .send({ id_tablero: idTablero, id_columna: idColumna, tipo_entidad: 'tarea', id_tarea: id });
+      .send({ id_tablero: t.body.id, id_columna: col.body.id, tipo_entidad: 'tarea', id_tarea: id });
     expect(res.status).toBe(200);
     await esperar();
     expect(enviados()).toHaveLength(0);
+    const avisosDespues = (await request(app).get('/api/avisos').set('Authorization', `Bearer ${anaToken}`)).body.items.length;
+    expect(avisosDespues).toBe(avisosAntes);
+    expect(typeof notificar.kanbanMovimiento).toBe('undefined');
   });
 });
 

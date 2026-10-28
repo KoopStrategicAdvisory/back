@@ -312,7 +312,7 @@ flowchart TD
 
 Todos los correos salen por el mismo servicio (`src/services/email.js`, Resend) y con la misma plantilla (`src/services/plantillaCorreo.js`): encabezado y pie con el logo, como el Word "Formato escritos Koop". Las dos imágenes viajan dentro del correo (adjuntas en línea, `cid:`), así se ven sin que la aplicación esté publicada. Si cambia el logo o el diseño: `node scripts/correo/generar-imagenes.cjs` y `node scripts/correo/vista-previa.cjs` (deja los 8 correos de ejemplo en `reports/correos/`).
 
-**Todos los avisos de la tabla están APAGADOS por defecto** (solo el correo de confirmar cuenta y el de restablecer contraseña salen siempre). Cada evento se enciende a propósito, con su nombre en `CORREO_EVENTOS` del `.env` (separados por coma, p. ej. `CORREO_EVENTOS=tarea_asignada,tarea_por_vencer`) y reiniciando el backend. Nombres: `expediente_creado`, `tarea_asignada`, `tarea_estado`, `tarea_finalizada`, `consulta_externa`, `tarea_por_vencer`, `revisor_par` y `tablero` (aviso de prueba al mover una tarjeta).
+**Todos los avisos de la tabla están APAGADOS por defecto** (solo el correo de confirmar cuenta y el de restablecer contraseña salen siempre). Cada evento se enciende a propósito, con su nombre en `CORREO_EVENTOS` del `.env` (separados por coma, p. ej. `CORREO_EVENTOS=tarea_asignada,tarea_por_vencer`) y reiniciando el backend. Nombres: `expediente_creado`, `tarea_asignada`, `tarea_estado`, `tarea_finalizada`, `consulta_externa`, `tarea_por_vencer`, `revisor_par` y `recordatorio`. Mover tarjetas en el tablero no manda correo ni aviso.
 
 | Evento | Quién lo recibe | Dónde se dispara |
 |---|---|---|

@@ -32,7 +32,6 @@ const TAREA = {
 const repos = {
   users: { findById: async (id) => U[id] || null },
   avisos: { crear: async () => ({}) },
-  kanban: { findColumnaById: async () => ({ nombre: 'En revisión' }) },
   expedientes: { findById: async () => EXP },
   clientes: { findById: async () => ({ id: 5, nombre: 'Carlos Pérez', email: 'carlos@ejemplo.test', portal_email: 'carlos@ejemplo.test', portal_activo: true }) },
   tareas: { findById: async () => ({ ...TAREA }), findPorVencerSinAviso: async () => [{ ...TAREA }], marcarAvisoVencimiento: async () => {} },
@@ -50,7 +49,7 @@ require.cache[repoPath] = { id: repoPath, filename: repoPath, loaded: true, expo
 const enviados = [];
 process.env.RESEND_API_KEY = 'vista-previa';
 // Para la vista previa se encienden todos los eventos (en la plataforma real están apagados por defecto).
-process.env.CORREO_EVENTOS = 'expediente_creado,tarea_asignada,tarea_estado,tarea_finalizada,consulta_externa,tarea_por_vencer,revisor_par,recordatorio,tablero';
+process.env.CORREO_EVENTOS = 'expediente_creado,tarea_asignada,tarea_estado,tarea_finalizada,consulta_externa,tarea_por_vencer,revisor_par,recordatorio';
 process.env.FRONTEND_URL = process.env.FRONTEND_URL || 'https://app.koop.example';
 globalThis.fetch = async (url, init) => {
   enviados.push(JSON.parse(init.body));

@@ -8,13 +8,13 @@
 //  - Solo se escribe a cuentas activas que tengan correo; a la misma persona nunca le llega dos veces el mismo aviso.
 //  - Si no hay RESEND_API_KEY (desarrollo), no se envía nada (sendEmail lo registra y sigue).
 const { sendTemplated } = require('./email');
-const { users, expedientes, clientes, tareas, radicadosPublicos, kanban, avisos, calendario } = require('../repositories');
+const { users, expedientes, clientes, tareas, radicadosPublicos, avisos, calendario } = require('../repositories');
 
 // ── Qué avisos están encendidos ──────────────────────────────────────────────
 // Por defecto TODOS están apagados: cada evento se enciende a propósito, escribiendo su nombre en CORREO_EVENTOS
 // (separados por coma) en el .env y reiniciando el backend. Ejemplo: CORREO_EVENTOS=tarea_asignada,tarea_por_vencer
 // Nombres disponibles: expediente_creado, tarea_asignada, tarea_estado, tarea_finalizada, consulta_externa,
-// tarea_por_vencer, revisor_par, recordatorio, tablero. (El correo de confirmar cuenta y el de restablecer contraseña no dependen
+// tarea_por_vencer, revisor_par, recordatorio. (El correo de confirmar cuenta y el de restablecer contraseña no dependen
 // de esta lista: son parte de entrar a la plataforma.)
 const eventoActivo = (evento) => String(process.env.CORREO_EVENTOS || '').split(',').map((s) => s.trim()).filter(Boolean).includes(evento);
 
@@ -80,7 +80,6 @@ const TIPO_DE_AVISO = {
   'Consulta externa': 'consulta_externa',
   'Tarea por vencer': 'tarea_por_vencer',
   'Revisión entre pares': 'revisor_par',
-  'Prueba · Tablero': 'tablero',
   Recordatorio: 'recordatorio',
 };
 
@@ -410,40 +409,6 @@ async function enviarRecordatorios() {
   return resultado;
 }
 
-// ── Prueba: aviso cada vez que alguien mueve una tarjeta del tablero (evento "tablero") ────────────
-// Le llega solo a quien movió la tarjeta (nunca a otra persona). Sirve para probar el envío; se enciende con
-// CORREO_EVENTOS=tablero.
-
-async function kanbanMovimiento({ id_tarea, id_columna, id_tablero }, actorId) {
-  return segura('movimiento en el tablero', async () => {
-    if (!eventoActivo('tablero')) return 0;
-    const yo = await resolverDestinatarios([actorId]);
-    if (!yo.length) { console.log(`[CORREO] aviso de prueba del tablero: la cuenta ${actorId} no tiene correo o está inactiva; no se envió.`); return 0; }
-    const t = id_tarea ? await tareas.findById(Number(id_tarea)) : null;
-    const columna = id_columna ? await kanban.findColumnaById(Number(id_columna)) : null;
-    const salieron = await enviarA(yo, (d) => ({
-      subject: `Prueba: moviste una tarjeta del tablero${t ? ` — ${t.titulo}` : ''}`,
-      etiqueta: 'Prueba · Tablero',
-      titulo: 'Se movió una tarjeta del tablero',
-      resumen: t ? `${t.titulo} → ${columna?.nombre || 'otra columna'}` : 'Movimiento en el tablero',
-      saludo: saludoA(d.nombre),
-      parrafos: ['Este es un correo de prueba: te llega cada vez que mueves una tarjeta en el tablero, para comprobar que el envío funciona.'],
-      datos: [
-        ['Tarjeta', t ? t.titulo : 'Etapa del expediente'],
-        ['Expediente', t?.numero_de_expediente],
-        ['Columna destino', columna?.nombre],
-        ['Estado de la tarea', t?.nombre_estado_tarea],
-        ['Hora', fechaHoraBogota(new Date())],
-        ['Tablero n.º', id_tablero],
-      ],
-      boton: { texto: 'Abrir el tablero', url: `${frontUrl()}/admin/tareas` },
-      nota: 'Para apagar este aviso de prueba, quita "tablero" de CORREO_EVENTOS en el .env y reinicia el backend.',
-    }));
-    console.log(`[CORREO] aviso de prueba del tablero: ${salieron ? `enviado a ${yo[0].email}` : 'no se envió (falta RESEND_API_KEY)'}.`);
-    return salieron;
-  });
-}
-
 // ── Bitácora diaria en PDF ───────────────────────────────────────────────────
 // Cada vez que alguien genera la bitácora del día, el PDF se envía como adjunto a la cuenta de la firma. A diferencia de
 // los demás avisos NO depende de CORREO_EVENTOS: es una constancia que debe llegar siempre. Se puede cambiar el destino
@@ -512,7 +477,7 @@ async function tareaRevisorPar(tareaRow, idRevisor, actorId) {
 
 module.exports = {
   expedienteCreado, tareaAsignada, tareaCambioEstado, tareaFinalizada,
-  consultaExterna, avisarTareasPorVencer, tareaRevisorPar, kanbanMovimiento, enviarRecordatorios, bitacoraDiaria,
+  consultaExterna, avisarTareasPorVencer, tareaRevisorPar, enviarRecordatorios, bitacoraDiaria,
   // para pruebas
   fechaLarga, cuandoVence, eventoActivo,
 };
