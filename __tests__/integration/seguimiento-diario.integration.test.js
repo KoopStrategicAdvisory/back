@@ -212,3 +212,55 @@ test('API completa: alta en cascada, registro canónico y descarga de PDF solo a
   expect(pdf.headers['content-type']).toContain('application/pdf');
   expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
 });
+
+test('cada fila de la lista trae su contexto: revisión anterior, última novedad, desde cuándo y cuántas revisiones', async () => {
+  await configurar('1', 'manual', '1');
+  await db.exec(`UPDATE seguimiento_diario SET desde = desde - 5;
+    INSERT INTO users (id, nombre, email, password_hash) VALUES (2, 'Sistema', 'sistema.rama-judicial@koop.internal', 'hash');
+    -- hace 4 días: novedad real (a mano); hace 3: la misma repetida (no cuenta como novedad); hace 2: corrección del mismo día
+    INSERT INTO consulta_externa_diaria (id_expediente, id_radicado_publico, numero_radicado, fecha_consulta, resultado, observacion, id_usuario, repeticion) VALUES
+      (1, 1, '123', (now() AT TIME ZONE 'America/Bogota')::date - 4, 'actuacion_nueva', 'Auto admisorio', 1, false),
+      (1, 1, '123', (now() AT TIME ZONE 'America/Bogota')::date - 3, 'actuacion_nueva', 'Auto admisorio', 2, true),
+      (1, 1, '123', (now() AT TIME ZONE 'America/Bogota')::date - 2, 'sin_movimiento', NULL, 1, false),
+      (1, 1, '123', (now() AT TIME ZONE 'America/Bogota')::date - 2, 'sin_movimiento', 'corregido', 2, false);`);
+  const dia = async (n) => (await db.query(`SELECT ((now() AT TIME ZONE 'America/Bogota')::date - ${n})::text AS f`)).rows[0].f;
+
+  const [hoy] = await radicados.findAllActivos();
+  expect(hoy.seguimiento_desde).toBe(await dia(5));
+  expect(hoy.ultima_revision_fecha).toBe(await dia(2));
+  expect(hoy.ultima_revision_resultado).toBe('sin_movimiento');
+  expect(hoy.ultima_revision_usuario).toBe('Sistema'); // la corrección más reciente de ese día
+  expect(hoy.ultima_revision_automatica).toBe(true);
+  expect(hoy.ultima_novedad_fecha).toBe(await dia(4)); // la repetición de hace 3 días no es novedad
+  expect(hoy.total_revisiones).toBe(3); // días revisados, no filas (la corrección no suma)
+
+  // Mirando un día pasado, "revisión anterior" es la de antes de ese día y no se cuenta lo posterior.
+  const [pasado] = await radicados.findAllActivos({ fecha: await dia(3) });
+  expect(pasado.ultima_revision_fecha).toBe(await dia(4));
+  expect(pasado.ultima_revision_usuario).toBe('Admin');
+  expect(pasado.ultima_revision_automatica).toBe(false);
+  expect(pasado.total_revisiones).toBe(2);
+
+  // Un proceso recién agregado, sin revisiones, no inventa datos.
+  await db.exec(`INSERT INTO expediente (id, id_cliente, numero_de_expediente, numero_radicado_despacho, id_usuario, id_tipo_proc_subtipo_proc_tipo_pre)
+      VALUES (2, 1, 'KOOP-2026-2', '999', 1, 1);
+    INSERT INTO expediente_radicado_publico (id, id_expediente, organismo, numero_radicado) VALUES (4, 2, 'SIUGJ', '999');`);
+  await configurar('4', 'manual', '1');
+  const nuevo = (await radicados.findAllActivos()).find((r) => String(r.id_radicado_publico) === '4');
+  expect(nuevo.ultima_revision_fecha).toBeNull();
+  expect(nuevo.ultima_novedad_fecha).toBeNull();
+  expect(nuevo.total_revisiones).toBe(0);
+});
+
+test('la revisión anterior se conserva al cambiar el radicado de página', async () => {
+  await configurar('1', 'manual', '1');
+  await db.exec(`INSERT INTO consulta_externa_diaria (id_expediente, id_radicado_publico, numero_radicado, fecha_consulta, resultado, id_usuario)
+      VALUES (1, 1, '123', (now() AT TIME ZONE 'America/Bogota')::date - 1, 'termino_corriendo', 1);
+    INSERT INTO expediente_radicado_publico (id, id_expediente, organismo, numero_radicado) VALUES (3, 1, 'SIUGJ', '123');`);
+  await configurar('1', null, '1');
+  await configurar('3', 'manual', '1');
+  const [fila] = await radicados.findAllActivos();
+  expect(String(fila.id_radicado_publico)).toBe('3');
+  expect(fila.ultima_revision_resultado).toBe('termino_corriendo');
+  expect(fila.total_revisiones).toBe(1);
+});

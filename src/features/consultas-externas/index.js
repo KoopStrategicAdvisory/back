@@ -6,6 +6,7 @@ const slices  = [
   require('./configurar-seguimiento'),
   require('./cambiar-revision'),
   require('./historial-radicado'),
+  require('./actuaciones-nuevas'),
   require('./list-radicados'),
   require('./download-pdf'),
   require('./list-consultas'),

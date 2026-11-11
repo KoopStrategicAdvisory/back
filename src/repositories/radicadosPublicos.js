@@ -40,7 +40,8 @@ async function guardarActuacionesExternas(idRadicadoPublico, lista) {
     ON CONFLICT (id_radicado_publico, huella) DO NOTHING`,
   [idRadicadoPublico, filas.map((x) => x.fecha), filas.map((x) => x.actuacion), filas.map((x) => x.anotacion),
     filas.map((x) => x.inicio), filas.map((x) => x.fin), filas.map((x) => x.huella), total === 0]);
-  return rowCount;
+  // Lo guardado en la primera carga del radicado no es una novedad: ya existía cuando se empezó a vigilar.
+  return total === 0 ? 0 : rowCount;
 }
 
 async function create(idExpediente, data, userId) {
@@ -99,12 +100,46 @@ async function findAllActivos({ fecha } = {}) {
         SELECT cd.resultado FROM consulta_externa_diaria cd
         WHERE cd.id_radicado_publico = rp.id AND cd.fecha_consulta = $1
         ORDER BY cd.created_at DESC, cd.id DESC LIMIT 1
-      )                    AS ultimo_resultado_hoy
+      )                    AS ultimo_resultado_hoy,
+      seguimiento.desde::text AS seguimiento_desde,
+      anterior.fecha_consulta AS ultima_revision_fecha,
+      anterior.resultado      AS ultima_revision_resultado,
+      anterior.nombre_usuario AS ultima_revision_usuario,
+      anterior.es_sistema     AS ultima_revision_automatica,
+      novedad.fecha_consulta  AS ultima_novedad_fecha,
+      COALESCE(conteo.total, 0) AS total_revisiones
     FROM expediente_radicado_publico rp
     JOIN seguimiento_diario seguimiento ON seguimiento.id_radicado_publico = rp.id
       AND seguimiento.desde <= $1::date AND (seguimiento.hasta IS NULL OR seguimiento.hasta > $1::date)
     JOIN expediente e ON e.id = rp.id_expediente
     LEFT JOIN clientes c ON c.id = e.id_cliente
+    -- Contexto de cada fila, reuniendo TODAS las páginas donde se ha revisado ese mismo radicado (igual que el historial):
+    -- la revisión anterior al día que se mira, la última novedad real y cuántas revisiones lleva hasta ese día.
+    LEFT JOIN LATERAL (
+      SELECT cd.fecha_consulta::text AS fecha_consulta, cd.resultado, u.nombre AS nombre_usuario,
+             (u.email = 'sistema.rama-judicial@koop.internal') AS es_sistema
+      FROM consulta_externa_diaria cd
+      JOIN expediente_radicado_publico rp2 ON rp2.id = cd.id_radicado_publico
+      LEFT JOIN users u ON u.id = cd.id_usuario
+      WHERE rp2.id_expediente = rp.id_expediente AND rp2.numero_radicado = rp.numero_radicado
+        AND cd.fecha_consulta < $1::date
+      ORDER BY cd.fecha_consulta DESC, cd.created_at DESC, cd.id DESC LIMIT 1
+    ) anterior ON true
+    LEFT JOIN LATERAL (
+      SELECT cd.fecha_consulta::text AS fecha_consulta
+      FROM consulta_externa_diaria cd
+      JOIN expediente_radicado_publico rp2 ON rp2.id = cd.id_radicado_publico
+      WHERE rp2.id_expediente = rp.id_expediente AND rp2.numero_radicado = rp.numero_radicado
+        AND cd.fecha_consulta <= $1::date AND cd.resultado = 'actuacion_nueva' AND NOT cd.repeticion
+      ORDER BY cd.fecha_consulta DESC, cd.created_at DESC LIMIT 1
+    ) novedad ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(DISTINCT (cd.id_radicado_publico, cd.fecha_consulta))::int AS total
+      FROM consulta_externa_diaria cd
+      JOIN expediente_radicado_publico rp2 ON rp2.id = cd.id_radicado_publico
+      WHERE rp2.id_expediente = rp.id_expediente AND rp2.numero_radicado = rp.numero_radicado
+        AND cd.fecha_consulta <= $1::date
+    ) conteo ON true
     WHERE rp.active = true AND e.active = true
     ORDER BY (
       SELECT cd.id FROM consulta_externa_diaria cd

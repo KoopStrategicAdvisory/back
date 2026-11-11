@@ -166,4 +166,28 @@ async function historialDeRadicado(idRadicadoPublico) {
   };
 }
 
-module.exports = { create, findByFecha, findById, remove, reporteCompleto, historialDeRadicado };
+// Actuaciones NUEVAS de los últimos N días (por defecto la semana: hoy y los 6 anteriores, hora de Bogotá), para el panel
+// del escritorio. Cada actuación cuenta UNA vez, con el día en que se detectó por primera vez: lo que ya se conocía de antes
+// (repeticiones de una actuación vista en otro día) no entra. Incluye lo que detecta el sistema y lo que marca el equipo a mano.
+async function actuacionesNuevas({ dias = 7, limit = 50 } = {}) {
+  const db = await getDb();
+  const D = Math.min(Math.max(Number(dias) || 7, 1), 31);
+  const { rows } = await db.query(`
+    SELECT MIN(cd.fecha_consulta)::text AS fecha_consulta,
+           cd.id_radicado_publico, MAX(cd.numero_radicado) AS numero_radicado,
+           MAX(cd.portal_consultado) AS portal_consultado, cd.id_expediente,
+           e.numero_de_expediente, cli.nombre AS nombre_cliente, cd.observacion,
+           bool_or(u.email = $2) AS es_sistema, MIN(cd.created_at) AS detectada_el
+    FROM consulta_externa_diaria cd
+    JOIN expediente e ON e.id = cd.id_expediente AND e.active
+    LEFT JOIN clientes cli ON cli.id = e.id_cliente
+    LEFT JOIN users u ON u.id = cd.id_usuario
+    WHERE cd.resultado = 'actuacion_nueva' AND NOT cd.repeticion
+    GROUP BY cd.id_radicado_publico, cd.id_expediente, cd.observacion, e.numero_de_expediente, cli.nombre
+    HAVING MIN(cd.fecha_consulta) >= (now() AT TIME ZONE 'America/Bogota')::date - ($1::int - 1)
+    ORDER BY MIN(cd.fecha_consulta) DESC, MIN(cd.created_at) DESC
+    LIMIT $3`, [D, SISTEMA_EMAIL, Math.min(Number(limit) || 50, 200)]);
+  return rows;
+}
+
+module.exports = { create, findByFecha, findById, remove, reporteCompleto, historialDeRadicado, actuacionesNuevas };

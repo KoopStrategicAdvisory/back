@@ -42,8 +42,10 @@ function toDateStr(d) {
   return String(d).slice(0, 10);
 }
 
-// Una actuación de los últimos 10 días (contados hacia atrás desde hoy, hora de Bogotá) siempre se marca como
-// "Actuación nueva", aunque ya se conociera de una revisión anterior: el equipo todavía la tiene fresca.
+// "Actuación nueva" es solo lo que el sistema detecta como NUEVO frente a la revisión anterior (una actuación que antes no
+// estaba). Un proceso ya revisado ayer no vuelve a salir como "Actuación nueva" por la misma actuación.
+// La única excepción es la PRIMERA vez que se consulta un radicado: no hay con qué comparar, así que se toma como nueva
+// solo si es reciente (de los últimos 10 días, contados hacia atrás desde hoy, hora de Bogotá).
 const DIAS_ACTUACION_RECIENTE = 10;
 function esActuacionReciente(fecha, hoy) {
   if (!fecha) return false;
@@ -95,12 +97,17 @@ async function verificarTodos() {
       actuacion = lista[0] ?? null;
       resultado.revisados++;
       // Historial del portal: cada actuación se guarda la primera vez que se ve. Que esto falle no debe impedir la revisión.
-      try { await radicadosPublicos.guardarActuacionesExternas(r.id, lista); } catch (e) { console.error('[HISTORIAL] no se pudo guardar el historial del portal del radicado', r.id, ':', e.message); }
+      // Devuelve cuántas actuaciones aparecieron DESPUÉS de empezar a vigilar el radicado (0 en la primera carga).
+      let nuevasEnElPortal = 0;
+      try { nuevasEnElPortal = (await radicadosPublicos.guardarActuacionesExternas(r.id, lista)) || 0; } catch (e) { console.error('[HISTORIAL] no se pudo guardar el historial del portal del radicado', r.id, ':', e.message); }
 
       const fechaNueva = toDateStr(actuacion?.fechaActuacion);
       const fechaConocida = toDateStr(r.ultima_fecha_actuacion_conocida);
       const textoNuevo = actuacion ? [actuacion.actuacion, actuacion.anotacion].filter(Boolean).join(' — ') : null;
-      const huboNovedad = !!fechaNueva && fechaNueva !== fechaConocida;
+      // Primera consulta de este radicado: no se conocía ninguna actuación, no hay con qué comparar.
+      const primeraVez = !fechaConocida;
+      // Novedad = la última actuación cambió, o apareció en el portal alguna actuación que no teníamos guardada.
+      const huboNovedad = (!!fechaNueva && fechaNueva !== fechaConocida) || nuevasEnElPortal > 0;
 
       await radicadosPublicos.actualizarSeguimientoRama(r.id, {
         id_proceso_rama: idProceso,
@@ -110,21 +117,16 @@ async function verificarTodos() {
 
       if (huboNovedad) resultado.novedades++;
 
-      const marcarNueva = huboNovedad || esActuacionReciente(fechaNueva, hoy);
-      // Si hoy ya hay un registro "sin movimiento" pero la actuación es reciente, se deja uno corregido (una sola vez).
-      const hayQueCorregir = marcarNueva && r.ultimo_resultado_hoy === 'sin_movimiento';
-      if (!r.ultima_consulta_hoy_id || huboNovedad || hayQueCorregir) {
+      const marcarNueva = primeraVez ? esActuacionReciente(fechaNueva, hoy) : huboNovedad;
+      if (!r.ultima_consulta_hoy_id || huboNovedad) {
         await consultasExternas.create({
           id_radicado_publico: r.id,
           resultado: marcarNueva ? 'actuacion_nueva' : 'sin_movimiento',
           observacion: observacionDe(actuacion, fechaNueva),
-          // "Actuación nueva" por la regla de los 10 días, pero la actuación ya se conocía: es repetición, no novedad.
-          repeticion: marcarNueva && !huboNovedad,
         }, userId);
         resultado.registrados++;
-        // El correo sale solo con una actuación realmente distinta a la conocida: con la regla de los 10 días el
-        // resultado "Actuación nueva" se repite a diario y avisar cada vez sería correo repetido.
-        if (huboNovedad) {
+        // El correo sale solo con una actuación realmente nueva (nunca por repetición de una que ya se conocía).
+        if (marcarNueva) {
           await notificar.consultaExterna({ id_radicado_publico: r.id, resultado: 'actuacion_nueva', observacion: observacionDe(actuacion, fechaNueva) }, userId);
         }
       }

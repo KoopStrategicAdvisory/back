@@ -66,7 +66,8 @@ test('genera el registro del dia con fecha de actuacion, actuacion y anotacion, 
   const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
   const filas = await consultas.findByFecha(hoy);
   expect(filas).toHaveLength(1);
-  expect(filas[0].resultado).toBe('actuacion_nueva');
+  // Primera consulta del radicado y la actuación es de mayo (vieja): no hay con qué compararla y no es reciente → no es "nueva".
+  expect(filas[0].resultado).toBe('sin_movimiento');
   expect(filas[0].observacion).toBe(
     'Generado automáticamente (Rama Judicial) — Fecha de actuación: 2026-05-25 — Actuación: Oficio Enviado Virtualmente — Anotación: RADICACION OFICIO 629'
   );
@@ -137,13 +138,13 @@ test('un radicado no encontrado en el portal no genera registro y queda en error
   expect(await consultas.findByFecha(hoy)).toHaveLength(0);
 });
 
-// ── Regla de los 10 días: una actuación reciente siempre sale como "Actuación nueva" ──
+// ── "Actuación nueva" = solo lo que el sistema detecta nuevo; lo ya revisado no se repite ──
 const diaBogota = (restarDias) => {
   const d = new Date(Date.now() - restarDias * 86400000);
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(d);
 };
 
-test('una actuación de hace 5 días sale como actuación nueva aunque ya se conociera', async () => {
+test('una actuación ya conocida NO vuelve a salir como nueva, aunque sea de hace pocos días', async () => {
   const fecha = diaBogota(5);
   await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
   ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
@@ -152,45 +153,62 @@ test('una actuación de hace 5 días sale como actuación nueva aunque ya se con
   const resultado = await verificarTodos();
   expect(resultado).toMatchObject({ novedades: 0, registrados: 1 });
   const filas = await consultas.findByFecha(diaBogota(0));
-  expect(filas[0].resultado).toBe('actuacion_nueva');
-});
-
-test('una actuación de hace 11 días ya no cuenta como nueva', async () => {
-  const fecha = diaBogota(11);
-  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
-  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
-
-  await verificarTodos();
-  const filas = await consultas.findByFecha(diaBogota(0));
   expect(filas[0].resultado).toBe('sin_movimiento');
 });
 
-test('el límite de 10 días es inclusivo, y una fecha futura no cuenta', async () => {
+test('un día después, la misma actuación sigue como "sin movimiento": solo la primera vez es nueva', async () => {
+  const fecha = diaBogota(1);
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
+
+  await verificarTodos(); // primera consulta del radicado: reciente → nueva
+  expect((await consultas.findByFecha(diaBogota(0)))[0].resultado).toBe('actuacion_nueva');
+
+  // "mañana": se borra el registro de hoy y se vuelve a consultar con la misma actuación
+  await db.query(`DELETE FROM consulta_externa_diaria`);
+  await verificarTodos();
+  const filas = await consultas.findByFecha(diaBogota(0));
+  expect(filas).toHaveLength(1);
+  expect(filas[0].resultado).toBe('sin_movimiento');
+});
+
+test('la PRIMERA consulta de un radicado: reciente (≤ 10 días) sale nueva; vieja no', async () => {
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: diaBogota(5), actuacion: 'Auto', anotacion: 'x' }));
+  await verificarTodos();
+  expect((await consultas.findByFecha(diaBogota(0)))[0].resultado).toBe('actuacion_nueva');
+
+  await db.query(`DELETE FROM consulta_externa_diaria`);
+  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = NULL`);
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: diaBogota(11), actuacion: 'Auto viejo', anotacion: 'x' }));
+  await verificarTodos();
+  expect((await consultas.findByFecha(diaBogota(0)))[0].resultado).toBe('sin_movimiento');
+});
+
+test('una actuación que el sistema no tenía sale como nueva aunque ya hubiera un registro hoy', async () => {
+  const antes = diaBogota(3);
+  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [antes]);
+  const rp = (await db.query(`SELECT id FROM expediente_radicado_publico LIMIT 1`)).rows[0];
+  const sistema = (await db.query(`SELECT id FROM users WHERE email = '${SISTEMA_EMAIL}'`)).rows[0];
+  await consultas.create({ id_radicado_publico: rp.id, resultado: 'sin_movimiento', observacion: 'previo' }, sistema.id);
+  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
+  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: diaBogota(0), actuacion: 'Auto nuevo', anotacion: 'y' }));
+
+  const primera = await verificarTodos();
+  expect(primera).toMatchObject({ novedades: 1, registrados: 1 });
+  expect((await verificarTodos()).registrados).toBe(0); // y no se repite
+  const filas = await consultas.findByFecha(diaBogota(0));
+  expect(filas).toHaveLength(2);
+  expect(filas[0].resultado).toBe('actuacion_nueva');
+});
+
+test('el límite de 10 días (solo para la primera consulta) es inclusivo, y una fecha futura no cuenta', async () => {
   const { esActuacionReciente } = require('../../src/services/verificarRamaJudicial');
   expect(esActuacionReciente('2026-10-05', '2026-10-05')).toBe(true);
   expect(esActuacionReciente('2026-09-25', '2026-10-05')).toBe(true);
   expect(esActuacionReciente('2026-09-24', '2026-10-05')).toBe(false);
   expect(esActuacionReciente('2026-10-06', '2026-10-05')).toBe(false);
   expect(esActuacionReciente(null, '2026-10-05')).toBe(false);
-});
-
-test('si hoy ya había un registro "sin movimiento" y la actuación es reciente, se corrige una sola vez', async () => {
-  const fecha = diaBogota(3);
-  await db.query(`UPDATE expediente_radicado_publico SET ultima_fecha_actuacion_conocida = $1`, [fecha]);
-  const rp = (await db.query(`SELECT id FROM expediente_radicado_publico LIMIT 1`)).rows[0];
-  const sistema = (await db.query(`SELECT id FROM users WHERE email = '${SISTEMA_EMAIL}'`)).rows[0];
-  await consultas.create({ id_radicado_publico: rp.id, resultado: 'sin_movimiento', observacion: 'previo' }, sistema.id);
-  ramaJudicial.buscarPorRadicado.mockResolvedValue({ idProceso: 999 });
-  ramaJudicial.actuaciones.mockResolvedValue(lista({ fechaActuacion: fecha, actuacion: 'Auto', anotacion: 'x' }));
-
-  const primera = await verificarTodos();
-  expect(primera.registrados).toBe(1);
-  const segunda = await verificarTodos();
-  expect(segunda.registrados).toBe(0);
-  const filas = await consultas.findByFecha(diaBogota(0));
-  expect(filas).toHaveLength(2);
-  expect(filas[0].resultado).toBe('actuacion_nueva');
 });
 
 // Historial del portal: se guarda TODA la lista de actuaciones (no solo la última), sin repetir, y lo que ya existía al
@@ -267,7 +285,7 @@ describe('repeticiones de "Actuación nueva"', () => {
     expect(fila.repeticion).toBe(false);
   });
 
-  test('al día siguiente la misma actuación se registra como "Actuación nueva" pero marcada como repetición', async () => {
+  test('al día siguiente la misma actuación YA NO sale como "Actuación nueva" (ni siquiera como repetición)', async () => {
     const fecha = diaBogota(2);
     const rp = (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
     // Ayer ya se había visto por primera vez.
@@ -279,14 +297,12 @@ describe('repeticiones de "Actuación nueva"', () => {
 
     const r = await verificarTodos();
     expect(r).toMatchObject({ novedades: 0, registrados: 1 });
-    const [hoy] = await filasDe(diaBogota(0));
-    expect(hoy.repeticion).toBe(true);
-    // El día anterior (la novedad real) no cambia.
+    // hoy queda "sin movimiento": ya se revisó ayer y no apareció nada nuevo
+    expect(await filasDe(diaBogota(0))).toHaveLength(0);
+    expect((await consultas.findByFecha(diaBogota(0)))[0].resultado).toBe('sin_movimiento');
+    // lo de ayer (la novedad real) no cambia
     const [ayer] = await filasDe(diaBogota(1));
     expect(ayer.repeticion).toBe(false);
-
-    const h = await consultas.historialDeRadicado(rp.id);
-    expect(h.revisiones.map((x) => x.repeticion)).toEqual([true, false]);
   });
 
   test('una actuación distinta después de las repeticiones vuelve a ser novedad', async () => {
@@ -354,4 +370,36 @@ test('la migración marca como repetición las filas ya guardadas con la misma a
   await db.query(`UPDATE consulta_externa_diaria SET repeticion = false WHERE fecha_consulta = '2026-10-26'`);
   await db.exec(migrationHistorial);
   expect((await db.query(`SELECT repeticion FROM consulta_externa_diaria WHERE fecha_consulta = '2026-10-26'`)).rows[0].repeticion).toBe(false);
+});
+
+// Panel del escritorio: las actuaciones NUEVAS de la semana, cada una una sola vez (con el día en que se detectó).
+describe('actuaciones nuevas de la semana', () => {
+  const rp = async () => (await db.query('SELECT id FROM expediente_radicado_publico LIMIT 1')).rows[0];
+  const ins = async (dia, { resultado = 'actuacion_nueva', obs, repeticion = false } = {}) => db.query(
+    `INSERT INTO consulta_externa_diaria (id_expediente, id_radicado_publico, numero_radicado, portal_consultado, fecha_consulta, resultado, observacion, id_usuario, repeticion)
+     VALUES (1, $1, '123', '${RAMA}', $2, $3, $4, 1000, $5)`, [(await rp()).id, dia, resultado, obs, repeticion]);
+
+  test('trae las de la semana, una vez cada una, con el día en que se detectó', async () => {
+    await ins(diaBogota(2), { obs: 'Actuación A' });
+    await ins(diaBogota(1), { obs: 'Actuación A', repeticion: true });   // repetición de la A: no cuenta
+    await ins(diaBogota(0), { obs: 'Actuación B' });
+    await ins(diaBogota(0), { resultado: 'sin_movimiento', obs: 'nada' }); // no es una actuación nueva
+    const filas = await consultas.actuacionesNuevas({ dias: 7 });
+    expect(filas.map((f) => f.observacion)).toEqual(['Actuación B', 'Actuación A']);
+    expect(filas[1].fecha_consulta).toBe(diaBogota(2));
+    expect(filas[0]).toMatchObject({ numero_de_expediente: 'KOOP-2026-1', nombre_cliente: 'Cliente Uno', numero_radicado: '123' });
+  });
+
+  test('una actuación detectada hace más de una semana ya no sale, aunque se repita hoy', async () => {
+    await ins(diaBogota(9), { obs: 'Vieja' });
+    await ins(diaBogota(0), { obs: 'Vieja' });                  // el mismo texto: la primera vez fue hace 9 días
+    await ins(diaBogota(6), { obs: 'En el límite' });           // hoy y los 6 anteriores = 7 días
+    await ins(diaBogota(7), { obs: 'Fuera por un día' });
+    const filas = await consultas.actuacionesNuevas({ dias: 7 });
+    expect(filas.map((f) => f.observacion)).toEqual(['En el límite']);
+  });
+
+  test('sin actuaciones nuevas devuelve la lista vacía', async () => {
+    expect(await consultas.actuacionesNuevas({ dias: 7 })).toEqual([]);
+  });
 });
