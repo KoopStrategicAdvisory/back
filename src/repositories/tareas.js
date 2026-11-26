@@ -229,6 +229,10 @@ async function update(id, data, userId) {
       }
       vals.push(fechaCompletado);
       extra = `, fecha_completado = $${vals.length}`;
+      // Reabrir una tarea (pasarla a un estado que no es Completada) deshace también la
+      // confirmación de terminación: si no, quedaba "confirmada" pero abierta — oculta en la
+      // lista de Tareas y fuera de lugar en el tablero.
+      if (!fechaCompletado) extra += ', fecha_confirmacion_realizada = NULL, id_usuario_confirmo = NULL';
     }
     const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
     const { rows } = await tx.query(
@@ -279,13 +283,27 @@ async function confirmarRealizada(id, userId) {
     if (pend[0].n > 0) {
       throw new AppError(409, `No se puede confirmar la terminación: faltan ${pend[0].n} ${pend[0].n === 1 ? 'ítem' : 'ítems'} del checklist por tachar.`);
     }
+    // Confirmar terminación implica que la tarea está Completada. Antes solo se ponía la marca de
+    // confirmación: si la tarjeta se arrastraba directo de "En curso" a "Tareas realizadas", la
+    // tarea quedaba "En curso" por dentro y, al pasar la semana (cuando esa columna deja de
+    // mostrarla), el tablero la volvía a poner sola en "En curso". Si ya estaba Completada, se
+    // conserva su fecha de cierre original.
+    const { rows: [previa] } = await tx.query('SELECT fecha_completado FROM tareas WHERE id = $1', [id]);
+    if (!previa) return null;
     const { rows } = await tx.query(
-      `UPDATE tareas SET fecha_confirmacion_realizada = now(), id_usuario_confirmo = $2, updated_at = now()
+      `UPDATE tareas SET fecha_confirmacion_realizada = now(), id_usuario_confirmo = $2, updated_at = now(),
+              id_estado_tarea = COALESCE(
+                (SELECT id FROM estado_tarea WHERE nombre ILIKE 'completada' ORDER BY id LIMIT 1),
+                id_estado_tarea),
+              fecha_completado = COALESCE(fecha_completado, now())
        WHERE id = $1 RETURNING *`,
       [id, userId]
     );
     const tarea = rows[0];
     if (!tarea) return null;
+    if (!previa.fecha_completado && tarea.fecha_completado) {
+      await registrarCompletada(tx, tarea, userId, 'UPDATE');
+    }
 
     // tx.query directo (no tareas.findChecklist/colaboracion.findAdjuntos):
     // esas funciones abren su propia conexión con getDb(), y dentro de una

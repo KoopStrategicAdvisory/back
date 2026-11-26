@@ -12,7 +12,9 @@
         "test:all": "npm run test && npm run test:functional",
         "db:server": "pglite-server --db=../.pgdata --port=5433 --max-connections=5",
         "db:web": "node scripts/db-web-viewer.js",
-        "verificar": "node scripts/reporte-pruebas.cjs"
+        "verificar": "node scripts/reporte-pruebas.cjs",
+        "monitoreo": "docker compose -f observabilidad/docker-compose.yml up -d",
+        "monitoreo:apagar": "docker compose -f observabilidad/docker-compose.yml down"
     },
     "jest": {
         "testEnvironment": "node",
@@ -48,6 +50,17 @@
     "dependencies": {
         "@aws-sdk/client-s3": "^3.657.0",
         "@aws-sdk/s3-request-presigner": "^3.657.0",
+        "@opentelemetry/api": "1.10.0",
+        "@opentelemetry/exporter-logs-otlp-http": "0.300.0",
+        "@opentelemetry/exporter-metrics-otlp-http": "0.300.0",
+        "@opentelemetry/exporter-trace-otlp-http": "0.300.0",
+        "@opentelemetry/instrumentation-express": "0.72.0",
+        "@opentelemetry/instrumentation-http": "0.300.0",
+        "@opentelemetry/instrumentation-pg": "0.77.0",
+        "@opentelemetry/resources": "3.0.0",
+        "@opentelemetry/sdk-logs": "3.0.0",
+        "@opentelemetry/sdk-metrics": "3.0.0",
+        "@opentelemetry/sdk-node": "0.300.0",
         "@scalar/express-api-reference": "^0.10.9",
         "axios": "^1.12.2",
         "bcrypt": "^6.0.0",

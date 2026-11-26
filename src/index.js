@@ -1,4 +1,6 @@
 'use strict';
+// Primero que todo: OpenTelemetry tiene que cargarse antes que express, http y pg.
+require('./telemetria');
 const express      = require('express');
 const cors         = require('cors');
 const cookieParser = require('cookie-parser');
@@ -123,6 +125,7 @@ getDb()
     app.use('/api/auditoria',      require('./features/auditoria'));
     app.use('/api/busqueda',       require('./features/busqueda'));
     app.use('/api/normas',         require('./features/normas'));
+    app.use('/api/plan',           require('./features/plan'));
 
     // Biblioteca jurídica: carga (o actualiza) los códigos de src/data/normas/*.json en la base.
     // Corre en segundo plano para no retrasar el arranque; solo reescribe lo que cambió.
@@ -170,6 +173,18 @@ getDb()
         console.error('[CORREO] error al revisar los recordatorios:', e.message);
       } finally {
         revisandoRecordatorios = false;
+      }
+    }, { timezone: 'America/Bogota' });
+
+    // Papelera: todos los dias a las 3:00 am (Bogota) se borran de S3 los archivos de
+    // documentos y expedientes eliminados hace mas de PAPELERA_DIAS dias (30 por defecto).
+    const { purgarPapelera } = require('./services/papelera');
+    cron.schedule('0 3 * * *', async () => {
+      try {
+        const r = await purgarPapelera();
+        if (r.purgados || r.errores) console.log('[PAPELERA] purga diaria:', JSON.stringify(r));
+      } catch (e) {
+        console.error('[PAPELERA] error en la purga diaria:', e.message);
       }
     }, { timezone: 'America/Bogota' });
 

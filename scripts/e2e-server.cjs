@@ -24,6 +24,12 @@ process.env.S3_BUCKET_NAME = '';
 process.env.AWS_ACCESS_KEY_ID = '';
 process.env.AWS_SECRET_ACCESS_KEY = '';
 process.env.RESEND_API_KEY = 'e2e-clave-falsa'; // el fetch a Resend se intercepta abajo
+// El "modo de pruebas" del .env (EMAIL_REDIRIGIR_A) manda TODOS los correos a una sola dirección:
+// aquí rompería las pruebas, que buscan cada correo por su destinatario real. Y la telemetría de
+// las pruebas no debe llegar al Grafana de desarrollo.
+process.env.EMAIL_REDIRIGIR_A = '';
+process.env.CORREO_EVENTOS = '';
+delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
 process.env.FRONTEND_URL = process.env.E2E_FRONT_URL || 'http://localhost:5199';
 
 // S3 falso en memoria: las pruebas de documentos suben, descargan y borran

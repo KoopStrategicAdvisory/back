@@ -1,0 +1,21 @@
+# Monitoreo LOCAL de KOOP: Grafana + Prometheus (métricas) + Loki (registros) + Tempo (trazas)
+# + colector OpenTelemetry, todo en un solo contenedor (imagen oficial grafana/otel-lgtm).
+#
+#   Levantar:  docker compose -f observabilidad/docker-compose.yml up -d     (desde la carpeta back)
+#   Grafana:   http://localhost:3000   (usuario admin / clave admin)
+#   Backend:   en .env poner OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 y reiniciarlo.
+#   Apagar:    docker compose -f observabilidad/docker-compose.yml down
+#
+# Solo para revisar en tu equipo: los datos se pierden al borrar el contenedor y no tiene seguridad.
+services:
+  grafana-lgtm:
+    image: grafana/otel-lgtm:0.39.0
+    container_name: koop-grafana
+    ports:
+      - "3000:3000"   # Grafana
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP (el backend envía aquí)
+    volumes:
+      - ./grafana-koop.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/koop.yaml:ro
+      - ./dashboards:/otel-lgtm/koop-dashboards:ro
+    restart: unless-stopped

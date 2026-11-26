@@ -26,7 +26,7 @@ async function _bootstrap(db) {
   // luego cada migración idempotente. Sin esto, las pruebas funcionales
   // corren contra un esquema más viejo que el real y no detectan columnas
   // que solo viven en las migraciones (como iter_procesal_plantilla.id_calidad_actor).
-  const migraciones = ['seguimiento-diario.sql', 'sistema-usuario.sql', 'etapas-calidad.sql', 'calendario-tablas.sql', 'calendario-duracion.sql', 'tareas-hora.sql', 'preferencias-usuario.sql', 'visibilidad-cliente.sql', 'roles-emprendedor.sql', 'retirar-seguimiento-terminados.sql', 'confirmacion-tareas.sql', 'documentos-paginas.sql', 'documentos-nombres-utf8.sql', 'normas.sql', 'actuaciones-bitacora.sql', 'calendario-recordatorio.sql', 'rama-errores.sql', 'correo-contraparte.sql', 'tareas-aviso-vencimiento.sql', 'avisos-usuario.sql', 'textos-largos.sql', 'recordatorio-aviso.sql', 'historial-radicado.sql'];
+  const migraciones = ['seguimiento-diario.sql', 'sistema-usuario.sql', 'etapas-calidad.sql', 'calendario-tablas.sql', 'calendario-duracion.sql', 'tareas-hora.sql', 'preferencias-usuario.sql', 'visibilidad-cliente.sql', 'roles-emprendedor.sql', 'retirar-seguimiento-terminados.sql', 'confirmacion-tareas.sql', 'documentos-paginas.sql', 'documentos-nombres-utf8.sql', 'normas.sql', 'actuaciones-bitacora.sql', 'calendario-recordatorio.sql', 'rama-errores.sql', 'correo-contraparte.sql', 'tareas-aviso-vencimiento.sql', 'avisos-usuario.sql', 'textos-largos.sql', 'recordatorio-aviso.sql', 'historial-radicado.sql', 'planes-consumo.sql', 'pagos-plan.sql', 'oauth-identidades.sql', 'papelera-documentos.sql'];
   if (rows[0].ready) {
     for (const m of migraciones) await db.exec(fs.readFileSync(path.join(__dirname, '../../src/db', m), 'utf8'));
     return;

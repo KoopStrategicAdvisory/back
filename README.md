@@ -51,7 +51,7 @@ Todo se decide **en el servidor** (`src/middleware/clientScope.js`); esconder un
 
 **Responsable de un expediente:** `PUT /expedientes/:id` acepta `id_usuario` solo de un admin o socio, y solo hacia alguien activo del equipo.
 
-**Eliminar conserva los archivos:** eliminar un expediente o documento solo lo marca inactivo; los archivos de S3 **no** se borran (antes se purgaban sin vuelta atrás).
+**Eliminar va a la papelera:** eliminar un expediente o documento lo marca inactivo y se puede restaurar durante `PAPELERA_DIAS` días (30); pasado ese plazo, la purga diaria borra sus archivos de S3 (ver Flujo 5).
 
 **Horas en hora de Colombia:** una fecha/hora **sin zona** (`2026-11-15T09:00:00`) se interpreta como hora de Colombia (UTC-5) al guardar audiencias (`src/utils/fechas.js`); si trae zona (`...Z`) se respeta. Antes se guardaba como UTC y aparecía 5 horas corrida.
 
@@ -102,6 +102,55 @@ También reintentos: si alguien vuelve a registrarse (mismo correo o misma cédu
 
 ---
 
+## Flujo 1.1 — Entrar con Google o Microsoft (OAuth 2.0)
+
+Además del correo y la contraseña, se puede entrar con una cuenta de **Google** (Gmail o Google Workspace) o de **Microsoft** (Outlook, Hotmail o cuentas de empresa de Office 365). Cada botón aparece en el login solo si sus claves están configuradas (ver `.env.example`). Código: `src/services/oauth.js` (protocolo) y `src/features/auth/oauth.js` (rutas y reglas); las cuentas vinculadas se guardan en `user_identidades`.
+
+```mermaid
+sequenceDiagram
+    participant N as Navegador
+    participant API as Backend /auth/oauth
+    participant G as Google / Microsoft
+    participant DB as Postgres
+
+    N->>API: GET /auth/oauth/google
+    API-->>N: cookie temporal (state, nonce, PKCE) + redirige a Google
+    N->>G: la persona elige su cuenta y acepta
+    G-->>N: redirige a /auth/oauth/google/callback?code&state
+    N->>API: callback (con la cookie temporal)
+    API->>API: state de la URL = state de la cookie
+    API->>G: cambia el code por el id_token (conexión directa + clave secreta)
+    API->>API: revisa emisor, audiencia, vencimiento y nonce
+    API->>DB: ¿esta cuenta de Google ya está vinculada?
+    alt sí
+        Note over API: entra ese usuario
+    else no, pero el correo VERIFICADO coincide con un usuario
+        API->>DB: vincular y entrar
+    else no hay usuario con ese correo
+        API->>DB: crear usuario SIN ACTIVAR con rol cliente
+        Note over API: un admin debe activarlo (como el registro normal)
+    end
+    API-->>N: cookie de sesión de siempre + redirige al tablero
+    N->>API: POST /auth/refresh (como al abrir una ventana nueva)
+```
+
+**Reglas de seguridad:**
+- Nadie se vuelve "equipo" por tener Gmail: una persona nueva queda pendiente y con rol cliente.
+- Solo se busca una cuenta existente por correo si el proveedor certifica que el correo es de la persona. Google lo dice siempre (`email_verified`). En Microsoft solo cuentan las cuentas personales y las empresas con el dominio verificado (claim opcional `xms_edov`, que hay que activar en Azure → *Configuración de token*). Si no, la persona entra con contraseña y vincula su cuenta desde **Mi cuenta → Cuentas vinculadas** (`POST /auth/oauth/:proveedor/vincular`); ahí mismo puede quitarla.
+- Cuenta desactivada o bloqueada: no entra, igual que con contraseña.
+- Ningún token viaja en la URL; la vuelta al front solo lleva `?oauth=...` u `?oauth_error=<código>`.
+
+**Rutas:** `GET /auth/oauth/proveedores` (botones a mostrar) · `GET /auth/oauth/:proveedor` (ida) · `GET /auth/oauth/:proveedor/callback` (vuelta) · `POST /auth/oauth/:proveedor/vincular` · `GET /auth/oauth/identidades` · `DELETE /auth/oauth/identidades/:proveedor`.
+
+**Cómo activarlo:**
+1. **Google:** Google Cloud Console → *APIs y servicios* → *Pantalla de consentimiento OAuth* (tipo Externo, permisos `openid`, `email`, `profile`) → *Credenciales* → *ID de cliente OAuth* (aplicación web). En "URI de redireccionamiento autorizados" va `<OAUTH_CALLBACK_BASE>/auth/oauth/google/callback`.
+2. **Microsoft:** portal de Azure → *Microsoft Entra ID* → *Registros de aplicaciones* → *Nuevo registro* ("Cuentas de cualquier directorio y cuentas personales de Microsoft"), plataforma Web con la URI `<OAUTH_CALLBACK_BASE>/auth/oauth/microsoft/callback`; luego *Certificados y secretos* → nuevo secreto.
+3. Poner `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET` y, en producción, `OAUTH_CALLBACK_BASE` (URL pública del backend con `/api`). Reiniciar el backend.
+
+**Facebook** no está activado: casi nadie usa Facebook para temas legales o de trabajo y Meta exige una revisión de la app. Si se quiere, basta con agregar una entrada en `PROVEEDORES` de `src/services/oauth.js`.
+
+---
+
 ## Flujo 2 — Creación de un expediente
 
 ```mermaid
@@ -147,7 +196,7 @@ flowchart LR
     E --> Est[Estado del proceso<br/>editable en línea desde el detalle]
 ```
 
-Todas estas sub-entidades cuelgan de `id_expediente`. Eliminar el expediente (borrado lógico) **no** las elimina automáticamente en la base de datos — solo los documentos en S3 se limpian de verdad (ver Flujo 5); el resto queda huérfano pero invisible porque el expediente padre ya no aparece en los listados.
+Todas estas sub-entidades cuelgan de `id_expediente`. Eliminar el expediente (borrado lógico) **no** las elimina automáticamente en la base de datos — los archivos de sus documentos se borran de S3 al cumplirse el plazo de la papelera (ver Flujo 5); el resto queda huérfano pero invisible porque el expediente padre ya no aparece en los listados.
 
 ---
 
@@ -190,7 +239,10 @@ flowchart TD
     K --> Drag["Arrastrar tarjeta entre columnas<br/>(mouse-based, NO HTML5 drag nativo —<br/>el nativo resultó poco confiable con mouse real)"]
     Drag --> Sync[Actualiza el id_estado_tarea real<br/>de la tarea — no es solo visual]
     K --> Confirmar["Tarjeta Completada: botón<br/>'Confirmar terminación'"]
-    Confirmar --> Final["Pasa a la columna es_final<br/>('Tareas realizadas'). El estado real<br/>NO cambia — sigue Completada,<br/>solo cambia dónde vive en el tablero"]
+    Confirmar --> Final["Pasa a la columna es_final<br/>('Tareas realizadas') y queda<br/>marcada como confirmada"]
+    Drag -->|"directo a 'Tareas realizadas'"| Final
+    Final --> Comp["confirmar-realizada deja la tarea<br/>Completada (si no lo estaba) con<br/>su fecha de cierre; si ya lo estaba,<br/>conserva la fecha original"]
+    Reabrir["Editar la tarea a un estado<br/>distinto de Completada"] --> Quita["Se quita la confirmación:<br/>vuelve a Lista y a su columna"]
     K --> Click[Clic en tarjeta abre el mismo<br/>modal de edición que la Lista]
     L --> Click
 ```
@@ -198,8 +250,10 @@ flowchart TD
 El color de cada tarjeta/columna sale directo del catálogo real de `estado_tarea` (no es un binario hecho/pendiente inventado). Tanto la Lista como el Tablero comparten el mismo hook de datos y el mismo modal de edición — no hay dos formularios distintos que puedan desincronizarse.
 
 Una columna se puede marcar `es_final` (hoy solo "Tareas realizadas", creada sola en todo tablero nuevo, y agregada sola —"backfill"— al primero que abra su dueño en un tablero más viejo que todavía no la tenga). Una columna así:
-- Solo lista lo confirmado **dentro de la semana en curso, de lunes a domingo, hora de Bogotá** (`columna_kanban.es_final` + `tarea_kanban_position.fecha_movimiento`, filtrado en `kanban.findPosicionesByColumna`): lo de semanas anteriores no se borra, solo deja de listarse ahí; la lista de Tareas conserva todo el historial. El tablero personal no vuelve a poner esas tareas en "Completada" (`KanbanBoard.jsx`, `yaArchivada`).
-- Queda **exenta de la reconciliación automática** (`KanbanBoard.jsx`): una tarjeta confirmada no vuelve sola a su columna por estado, aunque el estado real siga siendo Completada.
+- Solo lista lo confirmado **dentro de la semana en curso, de lunes a domingo, hora de Bogotá** (`columna_kanban.es_final` + `tarea_kanban_position.fecha_movimiento`, filtrado en `kanban.findPosicionesByColumna`): lo de semanas anteriores no se borra, solo deja de listarse ahí; la lista de Tareas conserva todo el historial. El tablero personal no vuelve a poner en ninguna columna una tarea con `fecha_confirmacion_realizada` (`KanbanBoard.jsx`, `yaArchivada`).
+- Queda **exenta de la reconciliación automática** (`KanbanBoard.jsx`): una tarjeta confirmada no vuelve sola a su columna por estado. Si la tarea se reabre, sí vuelve.
+
+Confirmar siempre deja la tarea **Completada** (`tareas.confirmarRealizada`), y reabrirla (`tareas.update` con un estado que no es Completada) borra `fecha_confirmacion_realizada`. Así nunca queda una tarea "confirmada pero abierta". Antes (hasta nov 2026) arrastrar directo de "En curso" a "Tareas realizadas" dejaba la tarea "En curso" por dentro, y a la semana siguiente el tablero la regresaba sola a "En curso".
 
 Al crear o editar cualquier columna, su color es libre (`columna_kanban.color`, hex `#RRGGBB`) — no hay paleta fija, se elige con un selector de color en el formulario.
 
@@ -214,29 +268,46 @@ sequenceDiagram
     participant S3 as AWS S3
 
     Note over F,API: Subida (individual o en lote)
-    F->>API: POST /documentos (o /documentos/bulk, hasta 20 archivos)
-    API->>API: busca el expediente para obtener su numero_de_expediente real
-    loop por cada archivo
-        API->>S3: PutObject en documentos/{numero_de_expediente}/{timestamp}-{nombre}
-        API->>API: INSERT fila en documentos con esa key
+    F->>F: lote grande (30, 100 archivos) → tandas de máx. 5 archivos / 30 MB
+    loop por cada tanda, una tras otra
+        F->>API: POST /documentos/bulk (máx. 20 archivos por petición)
+        API->>API: busca el expediente para obtener su numero_de_expediente real
+        loop por cada archivo
+            API->>S3: PutObject en documentos/{numero_de_expediente}/{timestamp}-{nombre}
+            API->>API: INSERT fila en documentos con esa key
+        end
+        API-->>F: { creados, errores } — un archivo fallido<br/>no tumba el resto del lote
+        F->>F: si la tanda falla por red/5xx, reintenta (hasta 2 veces)
     end
-    API-->>F: { creados, errores } — un archivo fallido<br/>no tumba el resto del lote
+    Note over F,API: Más de 20 archivos en una petición o uno de más de 25 MB<br/>→ 400/413 con mensaje claro (antes, 500 "Error interno")
 
-    Note over F,API: Eliminar UN documento
+    Note over F,API: Eliminar UN documento → papelera
     F->>API: DELETE /documentos/:id
-    API->>S3: DeleteObject (la key real del documento)
-    API->>API: solo si S3 confirma, marca el documento inactivo
+    API->>API: active = false, fecha_eliminacion = now()<br/>(el archivo sigue en S3)
+    F->>API: POST /documentos/:id/restaurar (mientras no se purgue)
 
     Note over F,API: Editar el numero de un expediente con documentos
     F->>API: PUT /expedientes/:id (numero_de_expediente distinto)
     API->>S3: renombra la carpeta completa (copiar + borrar)
     API->>API: actualiza url_storage de cada documento afectado
 
-    Note over F,API: Eliminar el EXPEDIENTE completo
+    Note over F,API: Eliminar el EXPEDIENTE completo → papelera
     F->>API: DELETE /expedientes/:id
-    API->>API: marca el expediente inactivo (siempre)
-    API->>S3: borra TODO el prefijo documentos/{numero_de_expediente}/<br/>(best-effort — no revierte el borrado del expediente si falla)
+    API->>API: active = false, fecha_eliminacion = now()
+
+    Note over API,S3: Purga diaria 3:00 am (services/papelera.js)
+    loop documentos eliminados (o de expedientes eliminados) hace más de PAPELERA_DIAS (30)
+        API->>S3: DeleteObject con su url_storage exacta
+        alt S3 confirma
+            API->>API: fecha_purga = now() (el registro se conserva)
+        else S3 falla
+            API->>API: se registra el error; se reintenta mañana
+        end
+    end
 ```
+
+**Papelera (nov-2026).** Eliminar ya no deja los archivos en S3 para siempre, pero tampoco los destruye al instante: quedan recuperables `PAPELERA_DIAS` días (30 por defecto) y luego la purga diaria los borra uno por uno con su key (nunca por prefijo, para no llevarse nada que la base no conozca). Lo eliminado **antes** de la papelera quedó con `fecha_eliminacion` vacía y la purga no lo toca: se revisa con el script de solo lectura `node scripts/auditar-huerfanos-s3.cjs [--carpeta KOOP-2026-7]`, que compara S3 contra la base y deja el detalle en `reports/huerfanos-s3-AAAA-MM-DD.csv`; esa limpieza se hace solo con aprobación.
+
 
 Esto corrigió dos problemas reales: (1) antes "eliminar" solo cambiaba `active` en la base de datos y el archivo se quedaba en S3 para siempre, visible únicamente entrando directo a la consola de AWS; (2) la carpeta en S3 se llamaba `expediente-<id interno>` (ej. `expediente-17`), que no dice nada fuera del sistema — ahora se llama como el número real del expediente (ej. `KOOP-2026-3`), y si ese número se corrige después, la carpeta se renombra sola.
 
@@ -358,7 +429,7 @@ Estos módulos tienen API completa en el backend; este documento se enfoca en lo
 - **`numero_de_expediente`** siempre tiene el formato `KOOP-AÑO-SECUENCIA`, armado por el frontend a partir de dos campos separados — nunca texto libre.
 - **`contraparte`** en expediente es texto plano, no un catálogo — se escribe cada vez porque varía caso a caso.
 - Los identificadores numéricos de Postgres (`bigint`) llegan como **strings** en JSON; las comparaciones en frontend usan `String(a) === String(b)`, nunca `===` directo.
-- Todas las claves de S3 siguen el patrón `documentos/{numero_de_expediente}/{timestamp}-{nombre-sanitizado}` (ej. `documentos/KOOP-2026-3/...`) — es lo que permite purgar por prefijo al borrar un expediente completo, y renombrar la carpeta si el número de expediente cambia.
+- Todas las claves de S3 siguen el patrón `documentos/{numero_de_expediente}/{timestamp}-{nombre-sanitizado}` (ej. `documentos/KOOP-2026-3/...`) — es lo que permite auditar carpeta por carpeta (scripts/auditar-huerfanos-s3.cjs) y renombrar la carpeta si el número de expediente cambia.
 
 ---
 

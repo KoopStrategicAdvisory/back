@@ -21,6 +21,8 @@ const radicadosPublicos = require('./radicadosPublicos');
 const calendario   = require('./calendario');
 const busqueda     = require('./busqueda');
 const normas       = require('./normas');
+const planes       = require('./planes');
+const identidades  = require('./identidades');
 
 module.exports = {
   busqueda,
@@ -44,4 +46,6 @@ module.exports = {
   consultasExternas,
   radicadosPublicos,
   calendario,
+  planes,
+  identidades,
 };

@@ -67,6 +67,10 @@ async function _bootstrap(pool) {
     await pool.query(fs.readFileSync(path.join(__dirname, 'textos-largos.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'recordatorio-aviso.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, 'historial-radicado.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'planes-consumo.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'pagos-plan.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'oauth-identidades.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, 'papelera-documentos.sql'), 'utf8'));
     return;
   }
 
@@ -103,6 +107,10 @@ async function _bootstrap(pool) {
   await pool.query(fs.readFileSync(path.join(__dirname, 'textos-largos.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'recordatorio-aviso.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, 'historial-radicado.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'planes-consumo.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'pagos-plan.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'oauth-identidades.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, 'papelera-documentos.sql'), 'utf8'));
 }
 
 // Ejecuta fn(tx) dentro de una transaccion con el contexto de auditoria del usuario.

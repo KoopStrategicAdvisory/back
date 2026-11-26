@@ -63,7 +63,9 @@ async function update(id, data, userId) {
   return withUser(userId, async (tx) => {
     const allowed = [
       'id_tipo_documento','titulo','descripcion','url_storage','fecha_documento',
-      'visibilidad_cliente','id_expediente_etapa','active',
+      'visibilidad_cliente','id_expediente_etapa',
+      // 'active' ya no se acepta aqui: eliminar y restaurar van por softDelete/restaurar,
+      // que anotan la fecha de la papelera y no reviven un documento ya purgado de S3.
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
@@ -80,10 +82,46 @@ async function update(id, data, userId) {
 async function softDelete(id, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(
-      `UPDATE documentos SET active = FALSE, updated_at = now() WHERE id = $1 RETURNING id`, [id]
+      `UPDATE documentos SET active = FALSE, fecha_eliminacion = COALESCE(fecha_eliminacion, now()), updated_at = now()
+       WHERE id = $1 RETURNING id`, [id]
     );
     return rows[0] ?? null;
   });
+}
+
+// Saca un documento de la papelera. Solo si su archivo sigue en S3 (no purgado).
+async function restaurar(id, userId) {
+  return withUser(userId, async (tx) => {
+    const { rows } = await tx.query(
+      `UPDATE documentos SET active = TRUE, fecha_eliminacion = NULL, updated_at = now()
+       WHERE id = $1 AND fecha_purga IS NULL RETURNING *`, [id]
+    );
+    return rows[0] ?? null;
+  });
+}
+
+// Documentos cuyo archivo ya se puede borrar de S3: eliminados (ellos o su
+// expediente) hace mas de `dias` dias, con archivo y aun sin purgar. Los
+// eliminados antes de existir la papelera (fecha_eliminacion NULL) no entran.
+async function findParaPurgar({ dias, despuesDeId = 0, limit = 200 }) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT d.id, d.url_storage, d.id_expediente
+    FROM documentos d
+    JOIN expediente e ON e.id = d.id_expediente
+    WHERE d.fecha_purga IS NULL AND d.url_storage IS NOT NULL AND d.id > $3
+      AND (
+        (d.active = FALSE AND d.fecha_eliminacion < now() - make_interval(days => $1))
+        OR (e.active = FALSE AND e.fecha_eliminacion < now() - make_interval(days => $1))
+      )
+    ORDER BY d.id LIMIT $2`, [dias, limit, despuesDeId]);
+  return rows;
+}
+
+// Se llama SOLO despues de que S3 confirmo el borrado del objeto.
+async function marcarPurgado(id) {
+  const db = await getDb();
+  await db.query('UPDATE documentos SET fecha_purga = now() WHERE id = $1', [id]);
 }
 
 // PDFs que todavia no tienen su numero de paginas (los subidos antes de que
@@ -112,4 +150,4 @@ async function setNumPaginas(id, numPaginas) {
   await db.query('UPDATE documentos SET num_paginas = $2 WHERE id = $1', [id, numPaginas]);
 }
 
-module.exports = { findAll, findById, create, update, softDelete, findPdfsSinPaginas, countPdfsSinPaginas, setNumPaginas };
+module.exports = { findAll, findById, create, update, softDelete, restaurar, findParaPurgar, marcarPurgado, findPdfsSinPaginas, countPdfsSinPaginas, setNumPaginas };

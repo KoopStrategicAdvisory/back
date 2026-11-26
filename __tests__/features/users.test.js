@@ -16,7 +16,14 @@ jest.mock('../../src/repositories', () => ({
     removeRole: jest.fn(),
   },
   catalogos: { roles: { findById: jest.fn() } },
+  planes: { esUsuarioInterno: jest.fn() },
 }));
+
+// El tope de usuarios del plan consulta la base: aquí se simula.
+jest.mock('../../src/services/consumoPlan', () => ({
+  assertCupoUsuarioInterno: jest.fn(),
+}));
+const consumoPlan = require('../../src/services/consumoPlan');
 
 const request = require('supertest');
 const { makeApp, adminToken, lawyerToken, clientToken } = require('../helpers');
@@ -245,6 +252,23 @@ describe('POST /users/:id/roles: reglas del rol', () => {
         11: { id: 11, nombre: 'emprendedor', active: false } }[id] ?? null
     ));
     repos.users.addRole.mockResolvedValue({ id_usuario: 2, id_rol: 3 });
+    repos.planes.esUsuarioInterno.mockResolvedValue(false);
+    consumoPlan.assertCupoUsuarioInterno.mockResolvedValue(undefined);
+  });
+
+  it('si el plan ya no tiene cupo, no se suma una persona más al equipo → 409', async () => {
+    const AppError = require('../../src/errors/AppError');
+    consumoPlan.assertCupoUsuarioInterno.mockRejectedValue(new AppError(409, 'El plan permite hasta 1 usuario(s).'));
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 3 });
+    expect(res.status).toBe(409);
+    expect(repos.users.addRole).not.toHaveBeenCalled();
+  });
+
+  it('a quien ya es del equipo se le puede sumar otro rol sin gastar cupo', async () => {
+    repos.planes.esUsuarioInterno.mockResolvedValue(true);
+    const res = await request(app).post('/2/roles').set('Authorization', adminToken()).send({ id_rol: 3 });
+    expect(res.status).toBe(201);
+    expect(consumoPlan.assertCupoUsuarioInterno).not.toHaveBeenCalled();
   });
 
   it('un rol desactivado (emprendedor) no se puede asignar → 400', async () => {

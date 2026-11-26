@@ -10,6 +10,8 @@ const { documentos, expedientes } = require('../../repositories');
 const { uploadBuffer, documentoPrefix } = require('../../services/s3');
 const { contarPaginasPdf, esPdf } = require('../../services/pdfPaginas');
 const { nombreArchivoUtf8 } = require('../../utils/nombreArchivo');
+const { assertCabeAlmacenamiento } = require('../../services/consumoPlan');
+const { registrar } = require('../../services/metricasNegocio');
 
 // Antes este endpoint solo creaba la fila en `documentos` esperando que el
 // cliente ya hubiera subido el archivo a algun lado y mandara 'url_storage'
@@ -40,6 +42,7 @@ async function handler(req, res, next) {
     const expediente = await expedientes.findById(idExpediente);
     if (!expediente) throw new AppError(404, 'Expediente no encontrado.');
     if (!assertOwnExpediente(req, res, expediente.id_usuario)) return;
+    await assertCabeAlmacenamiento(req.file.size);
     const nombreOriginal = nombreArchivoUtf8(req.file.originalname);
     const safeName = sanitizeFileName(nombreOriginal);
     const key = `${documentoPrefix(expediente.numero_de_expediente)}/${Date.now()}-${safeName}`;
@@ -66,6 +69,7 @@ async function handler(req, res, next) {
       num_paginas: esPdf({ mime_type: req.file.mimetype, nombre_archivo: nombreOriginal }) ? await contarPaginasPdf(req.file.buffer) : null,
     }, req.user.sub);
 
+    registrar.subida(req.file.size);
     res.status(201).json(row);
   } catch (err) { next(err); }
 }

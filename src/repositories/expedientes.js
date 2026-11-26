@@ -173,8 +173,14 @@ async function update(id, data, userId) {
     ];
     const entries = Object.entries(data).filter(([k]) => allowed.includes(k));
     if (!entries.length) return findById(id);
-    const sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
+    let sets = entries.map(([k], i) => `${k} = $${i + 1}`).join(', ');
     const vals = entries.map(([, v]) => v);
+    // La papelera cuenta el plazo desde fecha_eliminacion: reactivar el expediente
+    // la borra (si no, la purga se llevaria sus archivos) y desactivarlo la anota.
+    if (Object.prototype.hasOwnProperty.call(data, 'active')) {
+      const activo = data.active === true || data.active === 'true';
+      sets += activo ? ', fecha_eliminacion = NULL' : ', fecha_eliminacion = COALESCE(fecha_eliminacion, now())';
+    }
     const { rows } = await tx.query(
       `UPDATE expediente SET ${sets}, updated_at = now() WHERE id = $${vals.length + 1} RETURNING *`,
       [...vals, id]
@@ -200,7 +206,8 @@ async function update(id, data, userId) {
 async function softDelete(id, userId) {
   return withUser(userId, async (tx) => {
     const { rows } = await tx.query(
-      `UPDATE expediente SET active = FALSE WHERE id = $1 RETURNING id`, [id]
+      `UPDATE expediente SET active = FALSE, fecha_eliminacion = COALESCE(fecha_eliminacion, now())
+       WHERE id = $1 RETURNING id`, [id]
     );
     return rows[0] ?? null;
   });

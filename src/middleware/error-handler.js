@@ -14,6 +14,14 @@ const ERRORES_DE_DATOS = {
   '22001': 'Algún texto es demasiado largo.',
 };
 
+const MENSAJES_MULTER = {
+  LIMIT_FILE_SIZE: 'Un archivo supera el tamaño máximo permitido (25 MB).',
+  LIMIT_FILE_COUNT: 'Se enviaron demasiados archivos en una sola tanda (máximo 20).',
+  LIMIT_UNEXPECTED_FILE: 'Se enviaron demasiados archivos o en un campo no esperado.',
+  LIMIT_PART_COUNT: 'La subida trae demasiadas partes.',
+  LIMIT_FIELD_COUNT: 'La subida trae demasiados campos.',
+};
+
 module.exports = (err, req, res, next) => {
   if (err instanceof AppError)
     return res.status(err.status).json({ message: err.message });
@@ -26,6 +34,13 @@ module.exports = (err, req, res, next) => {
 
   if (ERRORES_DE_DATOS[err.code])
     return res.status(400).json({ message: ERRORES_DE_DATOS[err.code] });
+
+  // Errores de multer (subida de archivos): antes salian como 500 "Error
+  // interno" y la pantalla no sabia que decir (p.ej. un lote de mas de 20).
+  if (err.name === 'MulterError') {
+    const msg = MENSAJES_MULTER[err.code] || 'No se pudo recibir el archivo.';
+    return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ message: msg, code: err.code });
+  }
 
   // JSON mal formado en el cuerpo de la peticion.
   if (err.type === 'entity.parse.failed')

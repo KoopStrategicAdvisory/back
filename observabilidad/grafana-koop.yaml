@@ -1,0 +1,9 @@
+# Carga automáticamente los paneles de KOOP (carpeta dashboards/) en Grafana.
+apiVersion: 1
+providers:
+  - name: "KOOP"
+    folder: "KOOP"
+    type: file
+    updateIntervalSeconds: 10
+    options:
+      path: /otel-lgtm/koop-dashboards

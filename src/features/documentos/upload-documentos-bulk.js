@@ -10,13 +10,24 @@ const { documentos, expedientes } = require('../../repositories');
 const { uploadBuffer, documentoPrefix } = require('../../services/s3');
 const { contarPaginasPdf, esPdf } = require('../../services/pdfPaginas');
 const { nombreArchivoUtf8 } = require('../../utils/nombreArchivo');
+const { assertCabeAlmacenamiento } = require('../../services/consumoPlan');
+const { registrar } = require('../../services/metricasNegocio');
 
 // Subida en lote: en expedientes grandes, subir de a un documento a la vez
 // (POST / con un solo 'file') es lento. Aqui se manda un lote de archivos
 // bajo el mismo campo 'files' y comparten el resto de metadata (tipo,
 // descripcion, fecha, visibilidad) — el titulo de cada uno sale de su propio
 // nombre de archivo, no tiene sentido compartir un solo titulo entre varios.
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 20 } });
+//
+// Tope por peticion: el front parte los lotes grandes (30, 100 archivos...) en
+// tandas pequenas y las manda una tras otra (ver createDocumentosBulk en el
+// front), asi ninguna peticion queda gigante en memoria ni se pasa del tiempo
+// limite. Si alguien manda mas de este tope, recibe un 400 claro (no un 500).
+const MAX_ARCHIVOS_POR_PETICION = 20;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: MAX_ARCHIVOS_POR_PETICION },
+});
 
 const rules = [
   body('id_expediente').isInt({ min: 1 }).withMessage('id_expediente requerido.'),
@@ -52,6 +63,8 @@ async function handler(req, res, next) {
     // subido; el que fallo se reporta aparte para reintentarlo solo.
     for (const file of req.files) {
       try {
+        // Cada archivo ya registrado cuenta en el consumo, así que el que no quepa se reporta aparte.
+        await assertCabeAlmacenamiento(file.size);
         const nombreOriginal = nombreArchivoUtf8(file.originalname);
         const safeName = sanitizeFileName(nombreOriginal);
         const key = `${prefix}/${Date.now()}-${safeName}`;
@@ -75,6 +88,7 @@ async function handler(req, res, next) {
           visibilidad_cliente: visibilidadCliente,
           num_paginas: esPdf({ mime_type: file.mimetype, nombre_archivo: nombreOriginal }) ? await contarPaginasPdf(file.buffer) : null,
         }, req.user.sub);
+        registrar.subida(file.size);
         creados.push(row);
       } catch (e) {
         errores.push({ nombre_archivo: nombreArchivoUtf8(file.originalname), message: e.message });
@@ -87,6 +101,7 @@ async function handler(req, res, next) {
 
 module.exports = {
   method: 'POST', path: '/bulk',
-  middleware: [authenticate, requireRoles('admin', 'lawyer'), upload.array('files', 20), ...rules, validate],
+  middleware: [authenticate, requireRoles('admin', 'lawyer'), upload.array('files', MAX_ARCHIVOS_POR_PETICION), ...rules, validate],
   handler,
+  MAX_ARCHIVOS_POR_PETICION,
 };
